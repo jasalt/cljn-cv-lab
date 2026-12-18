@@ -20,10 +20,13 @@
            :params [{:key :lo :label "lo" :min 0 :max 255}
                     {:key :hi :label "hi" :min 0 :max 255}]}
    :threshold {:label "threshold" :defaults {:t 128}
-               :params [{:key :t :label "t" :min 0 :max 255}]}})
+               :params [{:key :t :label "t" :min 0 :max 255}]}
+   :faces {:label "face detect" :defaults {:min-neighbors 3}
+           :params [{:key :min-neighbors :label "n" :min 1 :max 10}]}})
 
 (defonce pipeline
-  (atom [{:id 0 :op :gray}
+  (atom [{:id 3 :op :faces :on? false}   ; first: it looks at the unfiltered frame
+         {:id 0 :op :gray}
          {:id 1 :op :blur :k 5}
          {:id 2 :op :canny :lo 50 :hi 150}]))
 
@@ -77,19 +80,44 @@
 (defmethod step :default [_ s]
   (throw (ex-info (str "pipeline: unknown op " (pr-str (:op s))) {:step s})))
 
-(defn run-pipeline
-  "Run the enabled steps over img. Returns a handle: img itself when no step
-   is enabled, else a new one. img is never released here (the caller owns
-   it); intermediates are released at once, also when a step throws."
+(defmethod step :faces [img _] img) ; detection only annotates
+
+(defmulti annotate
+  "Shapes for one step, from the frame it receives: a vector of maps such as
+   {:kind :rect :x :y :width :height :label :color} in that frame's pixel
+   coordinates, or nil."
+  (fn [_img s] (:op s)))
+
+(defmethod annotate :default [_ _] nil)
+
+(defmethod annotate :faces [img {:keys [min-neighbors]}]
+  (mapv #(assoc % :kind :rect :label "face" :color "#ffcc00")
+        (cv/detect-faces img {:min-neighbors (or min-neighbors 3)})))
+
+(defn run
+  "Run the enabled steps over img. Returns {:frame handle :shapes [...]}.
+   :frame is img itself when no step changed it, else a new handle. img is
+   never released here (the caller owns it); intermediates are released at
+   once, also when a step throws."
   [img steps]
   (let [cur (atom img)
         drop! (fn [] (when-not (identical? @cur img) (cv/release! @cur)))]
     (try
-      (doseq [s steps :when (on? s)]
-        (let [out (step @cur s)]
-          (drop!)
-          (reset! cur out)))
-      @cur
+      (loop [[s & more] steps shapes []]
+        (if (nil? s)
+          {:frame @cur :shapes shapes}
+          (if (on? s)
+            (let [shapes (into shapes (annotate @cur s))
+                  out (step @cur s)]
+              (when-not (identical? out @cur) (drop!))
+              (reset! cur out)
+              (recur more shapes))
+            (recur more shapes))))
       (catch cpp/jank.runtime.object_ref e
         (drop!)
         (throw e)))))
+
+(defn run-pipeline
+  "Like `run`, returning only the frame handle."
+  [img steps]
+  (:frame (run img steps)))

@@ -56,6 +56,18 @@ namespace cvlab
   bool mat_save(cv::Mat const &m, QString const &path); // format from the extension
   QString mat_pixel(cv::Mat const &m, int x, int y);    // "#rrggbb"
 
+  // ---- detection -----------------------------------------------------------------
+  // Directory with OpenCV's Haar cascades ($CVLAB_CASCADES, set by devenv), or "".
+  QString cascade_dir();
+  // Haar cascade face detection. Returns an N x 4 CV_32S Mat of [x y w h] in m's
+  // pixel coordinates. The cascade is loaded once per path and cached; detection
+  // runs on a copy shrunk to at most 320 px wide. Throws if the cascade can't load.
+  cv::Mat detect_faces(cv::Mat const &m, QString const &cascade_path, int min_neighbors);
+  int mat_int(cv::Mat const &m, int row, int col); // CV_32S element
+  int mat_rows(cv::Mat const &m);
+  // A solid 8-bit BGR frame, for tests and placeholders.
+  cv::Mat mat_solid(int width, int height, int r, int g, int b);
+
   // ---- misc -------------------------------------------------------------------
   QString version(); // CV_VERSION
   // Writes an MJPEG .avi of animated test-pattern frames (OpenCV's built-in

@@ -1,9 +1,9 @@
 (ns cvlab.main
   "Window: a worker thread (cljn-qt.task/worker) grabs frames and runs
-   `process` (plan.md §4.4 option A). The GUI thread only shows the newest
-   frame in a QLabel, so a slow pipeline lowers the frame rate but never
-   freezes the window. The side panel edits the pipeline atom that `process`
-   runs.
+   `process` (plan.md §4.4 option A). The GUI thread only keeps the newest
+   result, so a slow pipeline lowers the frame rate but never freezes the
+   window. The frame and the detection overlays are drawn by one cvlab.canvas
+   command list. The side panel edits the pipeline atom that `process` runs.
 
    From the REPL (./dev):
      (require '[cvlab.pipeline :as p])
@@ -14,28 +14,14 @@
      (snapshot!)                                       ; PNG of the frame on screen
      @state"
   (:require [cljn-qt.core :as qt]
-            [cljn-qt.native :as n]
             [cljn-qt.task :as task]
-            [cvlab.vision :as cv]
+            [cvlab.canvas :as canvas]
             [cvlab.panel :as panel]
-            [cvlab.pipeline :as p])
-  (:include "cljn_qt/native.hpp" "cljn_qt/resource.hpp" "QLabel" "QPixmap" "QThread" "QDir" "QDateTime"
-            "cvlab/mat_handle.hpp"))
+            [cvlab.pipeline :as p]
+            [cvlab.vision :as cv])
+  (:include "cljn_qt/native.hpp" "QThread" "QDir" "QDateTime"))
 
 (cpp/raw "namespace cvlab_ui {
-// The label scales the frame itself, so its size hint must not follow
-// the pixmap (that would grow the window on every frame).
-inline void setup_view(QLabel *l) {
-  l->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
-  l->setMinimumSize(320, 240);
-  l->setAlignment(Qt::AlignCenter);
-  l->setStyleSheet(QStringLiteral(\"background: #202020; color: #c0c0c0;\"));
-}
-// Scales straight from the Mat's buffer (no QImage copy) into the pixmap.
-inline void show_frame(QLabel *l, cv::Mat const &m) {
-  l->setPixmap(QPixmap::fromImage(cvlab::mat_view(m).scaled(l->size(), Qt::KeepAspectRatio, Qt::FastTransformation)));
-}
-inline void clear_frame(QLabel *l, QString const &text) { l->clear(); l->setText(text); }
 inline void sleep_ms(int ms) { QThread::msleep(static_cast<unsigned long>(ms)); }
 // Creates dir and returns a fresh PNG path in it.
 inline QString snapshot_path(QString const &dir) {
@@ -62,13 +48,26 @@ inline QString snapshot_path(QString const &dir) {
 (defonce view (atom nil))
 (defonce status (atom nil))
 
+(defonce current
+  ;; {:frame Mat-handle :shapes [...]} on screen, GUI thread only. The canvas
+  ;; draws it and snapshot! saves it; it is released when replaced.
+  (atom nil))
+
 (defn process
-  "Frame in, frame out; called for every frame on the worker thread. Runs the
-   pipeline atom by default; redefine from the REPL to bypass it. Return the
-   input or a new handle (the input is then released). Don't touch Qt widgets
-   here."
+  "Frame in; called for every frame on the worker thread. Runs the pipeline
+   atom by default; redefine from the REPL to bypass it. Return a frame handle
+   (the input itself or a new one; the input is released when it is a new one)
+   or {:frame handle :shapes [...]} to add overlay shapes. Don't touch Qt
+   widgets here."
   [img]
-  (p/run-pipeline img @p/pipeline))
+  (p/run img @p/pipeline))
+
+(defn- normalise
+  "What `process` returned, as {:frame :shapes}."
+  [out]
+  (if (and (map? out) (contains? out :frame))
+    {:frame (:frame out) :shapes (vec (:shapes out))}
+    {:frame out :shapes []}))
 
 (defn- status-text [{:keys [spec fps proc-ms frames error worker last-snapshot]}]
   (str (case (:kind spec)
@@ -79,6 +78,7 @@ inline QString snapshot_path(QString const &dir) {
        (when worker
          (str " · " (format "{:.1f}" (double fps)) " fps · pipeline "
               (format "{:.1f}" (double proc-ms)) " ms · " frames " frames"))
+       (when-let [n (some-> @current :shapes seq count)] (str " · " n " detected"))
        (when last-snapshot (str " · saved " last-snapshot))
        (when error (str " · error: " error))))
 
@@ -89,7 +89,7 @@ inline QString snapshot_path(QString const &dir) {
   "Record an error from any thread and refresh the status line."
   [msg]
   (swap! state assoc :error msg)
-  (qt/later! 0 #(show-status!)))
+  (qt/later! 0 #(do (show-status!) (when @view (canvas/update! @view)))))
 
 (defn- clear-error! []
   (when (:error @state)
@@ -104,10 +104,12 @@ inline QString snapshot_path(QString const &dir) {
 
 ;; ---- worker: grab + process, off the GUI thread ----------------------------------------
 
+(defn- release-result! [{:keys [frame]}] (when frame (cv/release! frame)))
+
 (defn- produce-frames
   "The worker body. Owns its source: opens it, closes it when cancelled or
-   failed, and releases the frame it last published. `slot` holds the newest
-   unshown frame (older ones are released here, so frames are dropped rather
+   failed, and releases the result it last published. `slot` holds the newest
+   unshown result (older ones are released here, so frames are dropped rather
    than queued); the tokens sent with emit! only wake the GUI thread."
   [spec slot closed {:keys [cancelled? emit!]}]
   (let [src (cv/open! spec)
@@ -117,8 +119,8 @@ inline QString snapshot_path(QString const &dir) {
         (let [t0 (now-seconds)
               frame (cv/grab src)
               out (try
-                    (let [o (process frame)]
-                      (when-not (identical? o frame) (cv/release! frame))
+                    (let [o (normalise (process frame))]
+                      (when-not (identical? (:frame o) frame) (cv/release! frame))
                       o)
                     (catch cpp/jank.runtime.object_ref e
                       (when-not (cv/released? frame) (cv/release! frame))
@@ -128,7 +130,7 @@ inline QString snapshot_path(QString const &dir) {
           (when out
             (clear-error!)
             (swap! state update :proc-ms #(+ (* 0.9 %) (* 0.1 (* 1000.0 spent))))
-            (when-let [old (first (swap-vals! slot (constantly out)))] (cv/release! old))
+            (when-let [old (first (swap-vals! slot (constantly out)))] (release-result! old))
             (emit! :frame))
           ;; A failing process would spin; a pattern or file has no natural pace.
           (let [wait-ms (if out
@@ -136,15 +138,11 @@ inline QString snapshot_path(QString const &dir) {
                           100)]
             (when (pos? wait-ms) (cpp/cvlab_ui.sleep_ms (cpp/cast cpp/int wait-ms))))))
       (finally
-        (when-let [old (first (swap-vals! slot (constantly nil)))] (cv/release! old))
+        (when-let [old (first (swap-vals! slot (constantly nil)))] (release-result! old))
         (cv/close! src)
         (reset! closed true)))))
 
-;; ---- GUI side: show the newest frame ---------------------------------------------------
-
-(defonce ^:private current
-  ;; The frame on screen, kept for snapshot!. Released when replaced.
-  (atom nil))
+;; ---- GUI side: keep the newest result, draw it -------------------------------------------
 
 (defonce ^:private fps-window (atom {:t 0.0 :n 0}))
 
@@ -158,14 +156,36 @@ inline QString snapshot_path(QString const &dir) {
       (reset! fps-window {:t t :n 0}))))
 
 (defn drop-current! []
-  (when-let [old (first (swap-vals! current (constantly nil)))] (cv/release! old)))
+  (when-let [old (first (swap-vals! current (constantly nil)))] (release-result! old)))
+
+(defn- shape->commands
+  "Overlay shapes are in frame pixels; `t` is the canvas fit of that frame."
+  [{:keys [scale x y]} {:keys [kind width height label color] sx :x sy :y :or {color "#ffcc00"}}]
+  (when (= :rect kind)
+    (let [pt (fn [ix iy] [(+ x (* ix scale)) (+ y (* iy scale))])
+          x1 (+ sx width) y1 (+ sy height)]
+      (cond-> [[:polyline color 2 [(pt sx sy) (pt x1 sy) (pt x1 y1) (pt sx y1) (pt sx sy)]]]
+        label (conj [:text color 14 (let [[tx ty] (pt sx sy)] [(+ tx 3) (max 14 (- ty 4))]) label])))))
+
+(defn draw
+  "Canvas handler: the frame on screen, then its shapes, or the error when
+   there is no frame."
+  [_ w h]
+  (if-let [{:keys [frame shapes]} @current]
+    (let [{iw :width ih :height} (cv/size frame)
+          t (canvas/fit iw ih w h)]
+      (into [[:background "#000000"] [:image frame]]
+            (mapcat #(shape->commands t %))
+            shapes))
+    [[:background "#202020"]
+     [:text "#c0c0c0" 16 [16 32] (if-let [e (:error @state)] (str "No source: " e) "No frame yet")]]))
 
 (defn- show-latest!
-  "GUI thread: show the frame waiting in slot, if any."
+  "GUI thread: take the result waiting in slot, if any, and draw it."
   [slot]
   (when-let [out (first (swap-vals! slot (constantly nil)))]
-    (n/with [l QLabel @view] (cpp/cvlab_ui.show_frame l out))
-    (when-let [old (first (swap-vals! current (constantly out)))] (cv/release! old))
+    (when-let [old (first (swap-vals! current (constantly out)))] (release-result! old))
+    (canvas/update! @view)
     (count-frame!)
     (show-status!)))
 
@@ -210,9 +230,7 @@ inline QString snapshot_path(QString const &dir) {
                            ;; A failed worker has closed its source already.
                            (swap! state assoc :worker nil :error (or (ex-message e) (pr-str e)))
                            (drop-current!)
-                           (when @view
-                             (n/with [l QLabel @view]
-                               (cpp/cvlab_ui.clear_frame l (str "No source: " (:error @state)))))
+                           (when @view (canvas/update! @view))
                            (show-status!))
                :owner @view})]
        (swap! state assoc :worker {:task t :closed closed :spec spec} :spec spec :error nil)
@@ -222,11 +240,11 @@ inline QString snapshot_path(QString const &dir) {
 ;; ---- snapshot ---------------------------------------------------------------------
 
 (defn snapshot!
-  "Save the frame on screen as a PNG in dir (default \"snapshots\"). Returns
-   the path, or nil when no frame has been shown yet."
+  "Save the frame on screen (without overlays) as a PNG in dir (default
+   \"snapshots\"). Returns the path, or nil when no frame has been shown yet."
   ([] (snapshot! "snapshots"))
   ([dir]
-   (if-let [f @current]
+   (if-let [f (:frame @current)]
      (let [path (str (cpp/cvlab_ui.snapshot_path (str dir)))]
        (cv/save! f path)
        (swap! state assoc :last-snapshot path)
@@ -256,9 +274,8 @@ inline QString snapshot_path(QString const &dir) {
          combo (qt/make :QComboBox {:object-name "source" :items (source-items files)} bar)
          _ (qt/make :QWidget {:stretch 1} bar)
          snap (qt/make :QPushButton {:object-name "snapshot" :text "Snapshot"} bar)
-         v (qt/make :QLabel {:object-name "view" :stretch 1} left)
+         v (canvas/make #'draw {:object-name "view" :stretch 1 :minimum-size {:width 320 :height 240}} left)
          s (qt/make :QLabel {:object-name "status"} left)]
-     (n/with [l QLabel v] (cpp/cvlab_ui.setup_view l))
      (reset! view v) (reset! status s)
      (qt/select-value! combo spec)
      (panel/mount! side)

@@ -11,22 +11,25 @@
             [cvlab.vision :as cv]
             [cvlab.main :as main]
             [cvlab.pipeline :as p])
-  (:include "cljn_qt/native.hpp" "QLabel" "QPixmap" "QThread"))
+  (:include "cljn_qt/native.hpp" "QImage" "QWidget" "QThread"))
 
 (cpp/raw "namespace cvlab_window_test {
+// The canvas is grabbed as rendered. The frame is letterboxed, so the checks
+// look at the central half, which the frame always covers.
+inline QImage shot(long long id) { return jqt::widget(id)->grab().toImage(); }
 inline bool has_pixmap(long long id) {
-  auto *l = qobject_cast<QLabel *>(jqt::object(id));
-  return l && !l->pixmap().isNull();
+  auto img = shot(id);
+  return !img.isNull() && img.pixelColor(img.width() / 2, img.height() / 2).name() != QStringLiteral(\"#202020\");
 }
-// Colour at the centre of the label's pixmap, as #rrggbb.
+// Colour at the centre of the canvas, as #rrggbb.
 inline QString centre(long long id) {
-  auto img = qobject_cast<QLabel *>(jqt::object(id))->pixmap().toImage();
+  auto img = shot(id);
   return img.pixelColor(img.width() / 2, img.height() / 2).name();
 }
 inline bool grayscale(long long id) {
-  auto img = qobject_cast<QLabel *>(jqt::object(id))->pixmap().toImage();
-  for(int y = 0; y < img.height(); y += 7)
-    for(int x = 0; x < img.width(); x += 7) {
+  auto img = shot(id);
+  for(int y = img.height() / 4; y < img.height() * 3 / 4; y += 7)
+    for(int x = img.width() / 4; x < img.width() * 3 / 4; x += 7) {
       auto c = img.pixelColor(x, y);
       if(c.red() != c.green() || c.green() != c.blue()) return false;
     }

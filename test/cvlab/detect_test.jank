@@ -1,0 +1,113 @@
+(ns cvlab.detect-test
+  "Step 5: Haar face detection as a pipeline step. Detection results are plain
+   maps in frame pixels; the window draws them as canvas commands. Needs
+   target/fixtures/lena.jpg (scripts/fetch-fixtures.sh); without it the
+   photo checks are skipped and say so."
+  (:require [cljn-qt.core :as qt]
+            [cljn-qt.resource :as r]
+            [cljn-qt.test :as t]
+            [cvlab.canvas :as canvas]
+            [cvlab.main :as main]
+            [cvlab.pipeline :as p]
+            [cvlab.vision :as cv])
+  (:include "cljn_qt/native.hpp" "QImage" "QWidget" "QFile"))
+
+(cpp/raw "namespace cvlab_detect_test {
+// Count of yellow-ish (overlay) pixels in the rows/columns of the canvas.
+inline int yellow(long long id) {
+  auto img = jqt::widget(id)->grab().toImage();
+  int n = 0;
+  for(int y = 0; y < img.height(); ++y)
+    for(int x = 0; x < img.width(); ++x) {
+      auto c = img.pixelColor(x, y);
+      if(c.red() > 200 && c.green() > 150 && c.blue() < 80) ++n;
+    }
+  return n;
+}
+inline bool exists(QString const &p) { return QFile::exists(p); }
+inline bool save(long long id, QString const &path) { return jqt::widget(id)->grab().save(path); }
+}")
+
+(defonce failures (atom []))
+(defonce with-overlay (atom 0))
+(defn- check [label ok] (when-not ok (swap! failures conj label)) ok)
+
+(def photo "target/fixtures/lena.jpg")
+
+(defn- thrown [f]
+  (try (f) nil (catch cpp/jank.runtime.object_ref e (or (ex-message e) "thrown"))))
+
+(defn- finish []
+  (if (empty? @failures)
+    (println "face detection step, overlays and errors passed")
+    (do (println "detect test FAILED:" (pr-str @failures))
+        (throw (ex-info "detect test failed" {:failures @failures})))))
+
+(defn -main [& _]
+  (let [base (r/live-count)
+        blank (cv/blank 320 240 90 120 60)]
+    ;; Always: no faces in a flat frame, errors are reported.
+    (check "no faces in a flat frame" (= [] (cv/detect-faces blank)))
+    (check "bad cascade throws" (re-find #"can't load cascade" (str (thrown #(cv/detect-faces blank {:cascade "nope.xml"})))))
+    (check "pipeline faces step exists" (contains? p/specs :faces))
+    (let [res (p/run blank [{:id 9 :op :faces}])]
+      (check "step passes the frame through" (identical? blank (:frame res)))
+      (check "no shapes" (= [] (:shapes res))))
+    (let [res (p/run blank [{:id 9 :op :faces :on? false}])]
+      (check "disabled step is skipped" (= [] (:shapes res))))
+    (let [res (p/run blank [{:id 9 :op :faces} {:id 1 :op :gray}])]
+      (check "later filters still run" (not (identical? blank (:frame res))))
+      (cv/release! (:frame res)))
+    (cv/release! blank)
+    (check "flat checks leak nothing" (= base (r/live-count))))
+  (if-not (cpp/cvlab_detect_test.exists photo)
+    (do (println "detect-test: no" photo "- photo checks skipped (scripts/fetch-fixtures.sh)")
+        (finish))
+    (let [base (r/live-count)
+          img (r/load-image photo)
+          m (cv/<-image img)
+          _ (r/release! img)
+          faces (cv/detect-faces m)
+          res (p/run m [{:id 9 :op :faces} {:id 0 :op :gray}])
+          shape (first (:shapes res))]
+      (check "a face is found" (= 1 (count faces)))
+      (let [{:keys [x y width height]} (first faces)
+            {iw :width ih :height} (cv/size m)]
+        (check "box inside the frame" (and (<= 0 x) (<= 0 y) (<= (+ x width) iw) (<= (+ y height) ih)))
+        ;; The 512x512 frame is scaled to 320 px for detection; the box must come
+        ;; back in full-frame pixels, on the face (about x 215-385, y 200-375).
+        (check (str "box is on the face: " (first faces))
+               (and (< 250 (+ x (/ width 2)) 350) (< 240 (+ y (/ height 2)) 340) (< 120 width 220))))
+      (check "pipeline reports the same shape" (and (= :rect (:kind shape)) (= (select-keys (first faces) [:x :y :width :height])
+                                                                              (select-keys shape [:x :y :width :height]))))
+      (check "shapes are in colour-frame coordinates, frame is gray" (= 1 (cv/channels (:frame res))))
+      (cv/release! (:frame res))
+      ;; Draw it: the overlay box must show up on the canvas.
+      (reset! main/current {:frame m :shapes (:shapes res)})
+      (qt/run!
+        (fn []
+          (let [win (qt/make :QWidget {:layout :vbox})
+                c (canvas/make #'main/draw {:minimum-size {:width 548 :height 342} :maximum-size {:width 548 :height 342}} win)]
+            (qt/show! win)
+            (qt/later! 200
+              (fn []
+                (try
+                  (reset! with-overlay (cpp/cvlab_detect_test.yellow c))
+                  (cpp/cvlab_detect_test.save c "target/detect-overlay.png")
+                  (reset! main/current {:frame m :shapes []})
+                  (canvas/update! c)
+                  (catch cpp/jank.runtime.object_ref e (swap! failures conj (str "threw: " (ex-message e)))))
+                (qt/later! 200
+                  (fn []
+                    (try
+                      ;; The photo has yellow-ish pixels of its own: compare, don't threshold.
+                      (let [without (cpp/cvlab_detect_test.yellow c)]
+                        (check (str "overlay adds pixels: " @with-overlay " vs " without)
+                               (> @with-overlay (+ without 150))))
+                      (catch cpp/jank.runtime.object_ref e (swap! failures conj (str "threw: " (ex-message e)))))
+                    (qt/destroy! win)
+                    (qt/stop!))))))))
+      (reset! main/current nil)
+      (cv/release! m)
+      (check "photo checks leak nothing" (= base (r/live-count)))
+      (finish))))

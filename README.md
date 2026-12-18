@@ -3,7 +3,7 @@
 An OpenCV desktop demo in ClojureNative (jank) with
 [cljn-qt](https://github.com/jasalt/cljn-qt). See [plan.md](plan.md).
 
-Status: plan steps 0–4. A window shows the test pattern, a camera or a video
+Status: plan steps 0–5. A window shows the test pattern, a camera or a video
 file. A worker thread (`cljn-qt.task/worker`) grabs each frame and runs it
 through the pipeline; the GUI thread only shows the newest frame, so a slow
 pipeline lowers the frame rate without freezing the window. The pipeline is an
@@ -58,6 +58,18 @@ See `examples/repl_demo.jank` for a tour. In short:
 frame handle and returns one. If it returns a new handle,
 the loop releases the input. Release any intermediates yourself, as above:
 frames are about 1 MB each and the finalizer runs too late at 30 fps.
+
+## Overlays and face detection
+
+The view is `cvlab.canvas`, a paint widget with `:image` and `:text` next to
+`:polyline` (see `docs/paint-image.md`). One command list draws the frame and
+the overlays; `canvas/fit` maps frame pixels to widget pixels. Pipeline ops
+can `annotate`: the `:faces` op runs a Haar cascade (`cvlab.vision/detect-faces`,
+inside `libcvlab.so`, on a copy shrunk to 320 px) and returns rects as plain
+maps, which the window turns into boxes and labels. It is off by default and is
+first in the list, so it looks at the unfiltered frame. Tick it in the panel.
+`scripts/fetch-fixtures.sh` downloads `lena.jpg` for `detect-test`; offline,
+that part is skipped.
 
 ## Mat handles and a benchmark
 

@@ -13,7 +13,7 @@ qt_src=${CLJN_QT_SRC:-$root/../cljn-qt/src}
 
 # OpenCV modules the library uses. ClojureNative's JIT parses only
 # opencv2/core.hpp (through native/cvlab/cvlab.hpp), never imgproc/videoio.
-cv_libs=(-lopencv_core -lopencv_imgproc -lopencv_videoio)
+cv_libs=(-lopencv_core -lopencv_imgproc -lopencv_videoio -lopencv_objdetect)
 
 # target/libcvlab.so: all OpenCV code. Rebuilt when native/ changes.
 lib=$root/target/libcvlab.so

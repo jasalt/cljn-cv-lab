@@ -107,6 +107,38 @@
 (defn image-threshold [img t]
   (native #(cpp/cvlab.threshold img (cpp/cast cpp/double t)) {:op :threshold}))
 
+;; ---- detection -----------------------------------------------------------------------
+
+(defn cascade-path
+  "Path of a stock Haar cascade, e.g. (cascade-path \"haarcascade_frontalface_default.xml\")."
+  [name]
+  (str (cpp/cvlab.cascade_dir) "/" name))
+
+(def face-cascade "haarcascade_frontalface_default.xml")
+
+(defn detect-faces
+  "Faces in frame m as a vector of {:x :y :width :height} in m's pixel
+   coordinates. opts: :cascade (file name or path, default the frontal face
+   cascade), :min-neighbors (default 3; higher means fewer false hits)."
+  ([m] (detect-faces m {}))
+  ([m {:keys [cascade min-neighbors] :or {cascade face-cascade min-neighbors 3}}]
+   (native
+    #(let [path (if (re-find #"/" cascade) cascade (cascade-path cascade))
+           rects (cpp/cvlab.detect_faces m path (cpp/cast cpp/int min-neighbors))
+           at (fn [i j] (cpp/cvlab.mat_int rects (cpp/cast cpp/int i) (cpp/cast cpp/int j)))]
+       (try
+         (vec (for [i (range (cpp/cvlab.mat_rows rects))]
+                {:x (at i 0) :y (at i 1) :width (at i 2) :height (at i 3)}))
+         (finally (cpp/cvlab.release rects))))
+    {:op :detect-faces})))
+
+(defn blank
+  "A solid-colour BGR frame (r g b are 0-255)."
+  [width height r g b]
+  (native #(cpp/cvlab.mat_solid (cpp/cast cpp/int width) (cpp/cast cpp/int height)
+                                (cpp/cast cpp/int r) (cpp/cast cpp/int g) (cpp/cast cpp/int b))
+          {:op :blank}))
+
 (defn write-test-video!
   "Write an MJPEG .avi of test-pattern frames. Returns true on success."
   [path {:keys [width height frames fps] :or {width 320 height 240 frames 30 fps 30}}]

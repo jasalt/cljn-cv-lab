@@ -1,0 +1,126 @@
+(ns cvlab.canvas-test
+  "Step 5, offscreen: the canvas draws a Mat frame, polylines and text from one
+   command list; the fit maps image coordinates to widget coordinates so an
+   overlay lands on the right pixels; bad commands paint nothing but the
+   background; redefining the handler plus update! redraws; frames are not
+   copied or leaked."
+  (:require [cljn-qt.core :as qt]
+            [cljn-qt.resource :as r]
+            [cljn-qt.test :as t]
+            [cvlab.canvas :as canvas]
+            [cvlab.vision :as cv])
+  (:include "cljn_qt/native.hpp" "QImage" "QWidget"))
+
+(cpp/raw "namespace cvlab_canvas_test {
+inline QString at(long long id, int x, int y) { return jqt::widget(id)->grab().toImage().pixelColor(x, y).name(); }
+inline bool save(long long id, QString const &path) { return jqt::widget(id)->grab().save(path); }
+// Number of pixels in the widget whose colour is exactly c.
+inline int count(long long id, QString const &c) {
+  auto img = jqt::widget(id)->grab().toImage();
+  int n = 0;
+  for(int y = 0; y < img.height(); ++y)
+    for(int x = 0; x < img.width(); ++x)
+      if(img.pixelColor(x, y).name() == c) ++n;
+  return n;
+}
+}")
+
+(defonce failures (atom []))
+(defn- check [label ok] (when-not ok (swap! failures conj label)) ok)
+
+(defn- thrown [f]
+  (try (f) nil (catch cpp/jank.runtime.object_ref e (or (ex-message e) "thrown"))))
+
+(defn- steps [ms & fs]
+  (if (empty? fs)
+    (qt/stop!)
+    (qt/later! ms (fn []
+                    (try ((first fs))
+                         (catch cpp/jank.runtime.object_ref ex
+                           (swap! failures conj (str "step threw: " (or (ex-message ex) (pr-str ex)))))
+                         (catch cpp/std.exception ex
+                           (swap! failures conj (str "step threw: " (cpp/.what ex)))))
+                    (apply steps ms (rest fs))))))
+
+(defonce handler-result (atom []))
+(defn draw [_ _ _] @handler-result)
+
+(defn- near? [a b] (< (abs (- a b)) 0.001))
+
+(defn -main [& _]
+  ;; Pure parts.
+  (let [f (canvas/fit 640 480 800 400)]
+    (check "fit: height limits, centred" (and (near? 400.0 (:height f)) (near? 533.333 (:width f)) (near? 0.8333 (:scale f))
+                                              (near? 133.333 (:x f)) (near? 0.0 (:y f)))))
+  (let [f (canvas/fit 100 100 300 300)]
+    (check "fit: upscales" (and (near? 3.0 (:scale f)) (near? 0.0 (:x f)))))
+  (let [blank (cv/blank 40 30 255 0 0)]
+    (check "validate accepts every command"
+           (nil? (thrown #(canvas/validate [[:background "#101010"] [:image blank] [:image blank {:fit :stretch}]
+                                            [:polyline "#fff" 2 [[0 0] [5 5]]] [:text "#fff" 12 [1 2] "hi"]]))))
+    (check "validate: unknown" (re-find #"unknown command" (str (thrown #(canvas/validate [[:blob]])))))
+    (check "validate: image needs a Mat" (re-find #"cv::Mat" (str (thrown #(canvas/validate [[:image "x"]])))))
+    (check "validate: fit value" (re-find #":fit" (str (thrown #(canvas/validate [[:image blank {:fit :zoom}]])))))
+    (check "validate: color" (re-find #"invalid color" (str (thrown #(canvas/validate [[:text "nope" 12 [0 0] "x"]])))))
+    (check "validate: text size" (re-find #"size" (str (thrown #(canvas/validate [[:text "#fff" 0 [0 0] "x"]])))))
+    (check "validate: index in data" (= 1 (:index (try (canvas/validate [[:background "#fff"] [:blob]])
+                                                       (catch cpp/jank.runtime.object_ref e (ex-data e))))))
+    (cv/release! blank)
+    (check "validate: released image" (re-find #"released" (str (thrown #(canvas/validate [[:image blank]]))))))
+  (let [base (r/live-count)
+        red (cv/blank 40 30 255 0 0)
+        live0 (r/live-count)]
+    (reset! handler-result [[:background "#000000"]
+                            [:image red {:fit :contain}]])
+    (qt/run!
+      (fn []
+        (let [win (qt/make :QWidget {:layout :vbox :window-title "canvas test"})
+              c (canvas/make #'draw {:minimum-size {:width 400 :height 200} :maximum-size {:width 400 :height 200}} win)]
+          (qt/show! win)
+          (steps 150
+            ;; 40x30 into 400x200: scale 6.667, 267x200 centred, x from 66.7.
+            #(do (check "image drawn red" (= "#ff0000" (cpp/cvlab_canvas_test.at c 200 100)))
+                 (check "letterbox is background" (= "#000000" (cpp/cvlab_canvas_test.at c 20 100)))
+                 (check "image not copied or leaked" (= live0 (r/live-count)))
+                 (cpp/cvlab_canvas_test.save c "target/canvas-image.png")
+                 ;; Overlay in image space: a box around the whole 40x30 image.
+                 (let [{:keys [scale x y]} (canvas/fit 40 30 400 200)
+                       pt (fn [ix iy] [(+ x (* ix scale)) (+ y (* iy scale))])]
+                   (reset! handler-result
+                           [[:image red]
+                            [:polyline "#00ff00" 3 [(pt 0 0) (pt 40 0) (pt 40 30) (pt 0 30) (pt 0 0)]]
+                            [:text "#ffff00" 20 (pt 2 12) "face"]]))
+                 (canvas/update! c))
+            #(do (check "overlay edge lands on the image border"
+                        (= "#00ff00" (cpp/cvlab_canvas_test.at c 200 0)))
+                 (check "overlay left edge" (= "#00ff00" (cpp/cvlab_canvas_test.at c 67 100)))
+                 (check "text drew" (pos? (cpp/cvlab_canvas_test.count c "#ffff00")))
+                 (check "default background when none given" (= "#202020" (cpp/cvlab_canvas_test.at c 5 5)))
+                 (cpp/cvlab_canvas_test.save c "target/canvas-overlay.png")
+                 ;; Stretch fills the widget.
+                 (reset! handler-result [[:image red {:fit :stretch}]])
+                 (canvas/update! c))
+            #(do (check "stretch fills" (and (= "#ff0000" (cpp/cvlab_canvas_test.at c 2 2))
+                                             (= "#ff0000" (cpp/cvlab_canvas_test.at c 397 197))))
+                 ;; A bad command: nothing but the background.
+                 (reset! handler-result [[:image red {:fit :stretch}] [:blob]])
+                 (canvas/update! c))
+            #(do (check "bad command paints only the background" (= "#202020" (cpp/cvlab_canvas_test.at c 200 100)))
+                 ;; A released frame (a worker dropped it): validation, not a crash.
+                 (let [gone (cv/blank 8 8 0 0 255)]
+                   (cv/release! gone)
+                   (reset! handler-result [[:image gone]]))
+                 (canvas/update! c))
+            #(do (check "released image paints only the background" (= "#202020" (cpp/cvlab_canvas_test.at c 200 100)))
+                 ;; Live redefinition of the handler var.
+                 (intern 'cvlab.canvas-test 'draw (fn [_ _ _] [[:background "#0000ff"]]))
+                 (canvas/update! c))
+            #(do (check "redefined handler applies" (= "#0000ff" (cpp/cvlab_canvas_test.at c 200 100)))
+                 (qt/destroy! c))
+            #(check "destroyed canvas" (not (qt/alive? c)))))))
+    (cv/release! red)
+    (check "no handles leaked" (= base (r/live-count))))
+  (if (empty? @failures)
+    (println "canvas draws Mat frames with overlays from data")
+    (do (println "canvas test FAILED:" (pr-str @failures))
+        (throw (ex-info "canvas test failed" {:failures @failures})))))

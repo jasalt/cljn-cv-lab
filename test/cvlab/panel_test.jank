@@ -8,19 +8,21 @@
             [cvlab.main :as main]
             [cvlab.panel :as panel]
             [cvlab.pipeline :as p])
-  (:include "cljn_qt/native.hpp" "QLabel" "QPixmap"))
+  (:include "cljn_qt/native.hpp" "QImage" "QWidget"))
 
 (cpp/raw "namespace cvlab_panel_test {
 inline QString centre(long long id) {
-  auto img = qobject_cast<QLabel *>(jqt::object(id))->pixmap().toImage();
+  auto img = jqt::widget(id)->grab().toImage();
   return img.pixelColor(img.width() / 2, img.height() / 2).name();
 }
-// Share of pixels that are pure white or black, in the label's pixmap.
+// Share of pure white or black pixels in the central half of the canvas
+// (the frame is letterboxed, so the edges may be background). Smooth scaling
+// puts grey fringes on edges, so binary means more than 70 percent, not all.
 inline double binary_share(long long id) {
-  auto img = qobject_cast<QLabel *>(jqt::object(id))->pixmap().toImage();
+  auto img = jqt::widget(id)->grab().toImage();
   long n = 0, b = 0;
-  for(int y = 0; y < img.height(); y += 3)
-    for(int x = 0; x < img.width(); x += 3) {
+  for(int y = img.height() / 4; y < img.height() * 3 / 4; y += 3)
+    for(int x = img.width() / 4; x < img.width() * 3 / 4; x += 3) {
       auto c = img.pixelColor(x, y).name();
       ++n; if(c == \"#ffffff\" || c == \"#000000\") ++b;
     }
@@ -58,7 +60,7 @@ inline bool save(long long id, QString const &path) { return jqt::widget(id)->gr
                               ["step-0-on" "step-1-on" "step-1-k" "step-2-on" "step-2-lo" "step-2-hi" "add-op" "add"]))
                (check "slider shows the value" (= 5 (qt/get (ctl win "step-1-k") :value)))
                (check "value label" (= "150" (qt/get (ctl win "step-2-hi-value") :text)))
-               (check "edge frames on screen" (> (cpp/cvlab_panel_test.binary_share view) 0.99))
+               (check "edge frames on screen" (> (cpp/cvlab_panel_test.binary_share view) 0.7))
                (cpp/cvlab_panel_test.save win "target/panel-default.png"))
           ;; Slider -> atom
           #(do (t/drag! (ctl win "step-1-k") 11)
@@ -73,7 +75,7 @@ inline bool save(long long id, QString const &path) { return jqt::widget(id)->gr
                (cpp/cvlab_panel_test.save win "target/panel-no-canny.png")
                (t/click! (ctl win "step-2-on")))
           #(do (check "re-enabled" (true? (p/on? (get @p/pipeline 2))))
-               (check "edges back" (> (cpp/cvlab_panel_test.binary_share view) 0.99))
+               (check "edges back" (> (cpp/cvlab_panel_test.binary_share view) 0.7))
                ;; Add a step through the combo and button
                (t/choose-value! (ctl win "add-op") :threshold)
                (t/click! (ctl win "add")))

@@ -3,6 +3,7 @@
 
 #include <opencv2/core.hpp>
 #include <opencv2/imgproc.hpp>
+#include <opencv2/objdetect.hpp>
 #include <opencv2/videoio.hpp>
 #include <opencv2/core/utils/logger.hpp>
 
@@ -12,6 +13,7 @@
 #include <memory>
 #include <mutex>
 #include <stdexcept>
+#include <algorithm>
 #include <string>
 #include <unordered_map>
 
@@ -317,6 +319,90 @@ namespace cvlab
     return to_qimage(mat_canny(to_mat(img), lo, hi));
   }
   QImage threshold(QImage const &img, double t) { return to_qimage(mat_threshold(to_mat(img), t)); }
+
+  // ---- detection ---------------------------------------------------------------------
+
+  namespace
+  {
+    struct cascade
+    {
+      std::mutex m; // CascadeClassifier::detectMultiScale isn't const-safe
+      cv::CascadeClassifier c;
+    };
+    std::mutex cascades_m;
+    std::unordered_map<std::string, std::shared_ptr<cascade>> cascades;
+
+    std::shared_ptr<cascade> load_cascade(std::string const &path)
+    {
+      std::lock_guard l{ cascades_m };
+      auto &slot{ cascades[path] };
+      if(!slot)
+      {
+        auto c{ std::make_shared<cascade>() };
+        if(!c->c.load(path))
+        {
+          cascades.erase(path);
+          throw std::runtime_error{ "cvlab: can't load cascade " + path };
+        }
+        slot = std::move(c);
+      }
+      return slot;
+    }
+  }
+
+  QString cascade_dir()
+  {
+    auto const *d{ std::getenv("CVLAB_CASCADES") };
+    return d ? QString::fromLocal8Bit(d) : QString{};
+  }
+
+  cv::Mat detect_faces(cv::Mat const &m, QString const &cascade_path, int min_neighbors)
+  {
+    auto const c{ load_cascade(cascade_path.toStdString()) };
+    cv::Mat small{ mat_gray(m) };
+    double const f{ std::min(1.0, 320.0 / small.cols) };
+    if(f < 1.0)
+    {
+      cv::resize(small, small, {}, f, f, cv::INTER_AREA);
+    }
+    cv::equalizeHist(small, small);
+    std::vector<cv::Rect> found;
+    {
+      std::lock_guard l{ c->m };
+      c->c.detectMultiScale(small, found, 1.1, std::max(1, min_neighbors), 0,
+                            { std::max(20, small.cols / 16), std::max(20, small.cols / 16) });
+    }
+    cv::Mat out(static_cast<int>(found.size()), 4, CV_32S);
+    for(int i{}; i < out.rows; ++i)
+    {
+      auto *row{ out.ptr<int>(i) };
+      row[0] = static_cast<int>(std::lround(found[i].x / f));
+      row[1] = static_cast<int>(std::lround(found[i].y / f));
+      row[2] = static_cast<int>(std::lround(found[i].width / f));
+      row[3] = static_cast<int>(std::lround(found[i].height / f));
+    }
+    return out;
+  }
+
+  int mat_int(cv::Mat const &m, int row, int col)
+  {
+    if(m.type() != CV_32S || row < 0 || col < 0 || row >= m.rows || col >= m.cols)
+    {
+      throw std::runtime_error{ "cvlab: no int element at " + std::to_string(row) + "," + std::to_string(col) };
+    }
+    return m.at<int>(row, col);
+  }
+
+  int mat_rows(cv::Mat const &m) { return m.rows; }
+
+  cv::Mat mat_solid(int width, int height, int r, int g, int b)
+  {
+    if(width < 1 || height < 1)
+    {
+      throw std::runtime_error{ "cvlab: solid frame needs a positive size" };
+    }
+    return cv::Mat(height, width, CV_8UC3, cv::Scalar(b, g, r)).clone();
+  }
 
   QString version() { return QString::fromLatin1(CV_VERSION); }
 
