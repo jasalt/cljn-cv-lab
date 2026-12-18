@@ -54,6 +54,8 @@
 (defn canny [img lo hi]
   (native #(cpp/cvlab.canny img (cpp/cast cpp/double lo) (cpp/cast cpp/double hi)) {:op :canny}))
 
+(defn threshold [img t] (native #(cpp/cvlab.threshold img (cpp/cast cpp/double t)) {:op :threshold}))
+
 (defn write-test-video!
   "Write an MJPEG .avi of test-pattern frames. Returns true on success."
   [path {:keys [width height frames fps] :or {width 320 height 240 frames 30 fps 30}}]

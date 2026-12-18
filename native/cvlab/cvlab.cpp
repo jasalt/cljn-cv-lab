@@ -259,6 +259,13 @@ namespace cvlab
     return to_qimage(out);
   }
 
+  QImage threshold(QImage const &img, double t)
+  {
+    cv::Mat out;
+    cv::threshold(to_mat(img), out, t, 255, cv::THRESH_BINARY);
+    return to_qimage(out);
+  }
+
   QString version() { return QString::fromLatin1(CV_VERSION); }
 
   bool write_test_video(QString const &path, int width, int height, int frames, double fps)

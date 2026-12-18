@@ -18,4 +18,5 @@ check() {
   grep -qE "$2" <<<"$out" || { echo "run-tests: $1 did not report success" >&2; exit 1; }
 }
 check spike-test '^spike opencv ops, sources and errors passed$'
+check pipeline-test '^pipeline data, defmulti and release discipline passed$'
 check window-test '^window frames, live process, sources and errors passed$'

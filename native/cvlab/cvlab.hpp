@@ -29,6 +29,7 @@ namespace cvlab
   QImage gray(QImage const &img);
   QImage blur(QImage const &img, int k); // Gaussian, kernel forced odd
   QImage canny(QImage const &img, double lo, double hi);
+  QImage threshold(QImage const &img, double t); // binary, per channel
 
   // ---- misc -------------------------------------------------------------------
   QString version(); // CV_VERSION

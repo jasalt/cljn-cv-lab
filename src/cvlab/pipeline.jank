@@ -1,0 +1,88 @@
+(ns cvlab.pipeline
+  "The processing pipeline as data: an atom holding a vector of step maps.
+
+     {:op :blur :k 5}                  :on? defaults to true
+     {:op :canny :lo 50 :hi 150 :on? false :id 3}
+
+   `swap!` it from the REPL or the side panel; the next frame uses it.
+   Add an op with `(defmethod step :my-op [img s] ...)` and a `specs` entry
+   so the panel can show it."
+  (:require [cljn-qt.resource :as r]
+            [cvlab.cv :as cv]))
+
+(def specs
+  "Op metadata for the panel: label, parameters (with slider ranges) and
+   defaults for new steps. An op without a spec still runs, but has no
+   parameter controls."
+  {:gray {:label "grayscale"}
+   :blur {:label "gaussian blur" :defaults {:k 5}
+          :params [{:key :k :label "k" :min 1 :max 31}]}
+   :canny {:label "canny" :defaults {:lo 50 :hi 150}
+           :params [{:key :lo :label "lo" :min 0 :max 255}
+                    {:key :hi :label "hi" :min 0 :max 255}]}
+   :threshold {:label "threshold" :defaults {:t 128}
+               :params [{:key :t :label "t" :min 0 :max 255}]}})
+
+(defonce pipeline
+  (atom [{:id 0 :op :gray}
+         {:id 1 :op :blur :k 5}
+         {:id 2 :op :canny :lo 50 :hi 150}]))
+
+(defonce ^:private next-id (atom 100))
+
+(defn add-step!
+  "Append a step for op with its default parameters."
+  [op]
+  (swap! pipeline conj (merge {:id (swap! next-id inc) :op op} (get-in specs [op :defaults]))))
+
+(defn on? [s] (get s :on? true))
+
+(defn step-key
+  "Identity of a step among its siblings: its :id, else its position."
+  [s i]
+  (or (:id s) (str "at-" i)))
+
+(defn update-step!
+  "Apply (f step & args) to the step whose step-key is k."
+  [k f & args]
+  (swap! pipeline
+         (fn [steps]
+           (vec (map-indexed (fn [i s] (if (= k (step-key s i)) (apply f s args) s)) steps)))))
+
+(defn toggle-step!
+  "Flip a step's :on? (a missing :on? counts as on)."
+  [k]
+  (update-step! k #(assoc % :on? (not (on? %)))))
+
+(defn remove-step! [k]
+  (swap! pipeline
+         (fn [steps] (vec (keep-indexed (fn [i s] (when-not (= k (step-key s i)) s)) steps)))))
+
+;; Not a multimethod unless it works on the pinned ClojureNative (plan §6, Q1).
+(defmulti step
+  "Apply one step to a frame handle; return a new handle."
+  (fn [_img s] (:op s)))
+
+(defmethod step :gray [img _] (cv/gray img))
+(defmethod step :blur [img {:keys [k]}] (cv/blur img (or k 5)))
+(defmethod step :canny [img {:keys [lo hi]}] (cv/canny img (or lo 50) (or hi 150)))
+(defmethod step :threshold [img {:keys [t]}] (cv/threshold img (or t 128)))
+(defmethod step :default [_ s]
+  (throw (ex-info (str "pipeline: unknown op " (pr-str (:op s))) {:step s})))
+
+(defn run-pipeline
+  "Run the enabled steps over img. Returns a handle: img itself when no step
+   is enabled, else a new one. img is never released here (the caller owns
+   it); intermediates are released at once, also when a step throws."
+  [img steps]
+  (let [cur (atom img)
+        drop! (fn [] (when-not (identical? @cur img) (r/release! @cur)))]
+    (try
+      (doseq [s steps :when (on? s)]
+        (let [out (step @cur s)]
+          (drop!)
+          (reset! cur out)))
+      @cur
+      (catch cpp/jank.runtime.object_ref e
+        (drop!)
+        (throw e)))))
