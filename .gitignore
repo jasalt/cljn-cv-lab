@@ -14,3 +14,4 @@ target/
 .direnv/
 devenv.local.nix
 nohup.out
+snapshots/

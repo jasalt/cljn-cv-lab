@@ -1,15 +1,17 @@
 (ns cvlab.window-test
-  "Step 1, offscreen: the window shows test-pattern frames through the
-   QTimer, `process` can be redefined while running, the source combo
-   switches to a video file and to a missing camera (error shown, no crash),
-   and errors in `process` are reported and recovered from."
+  "Offscreen: the window shows test-pattern frames produced on a worker
+   thread, `process` can be redefined while running, a slow `process` doesn't
+   block the GUI thread, the source combo switches to a video file and to a
+   missing camera (error shown, no crash), errors in `process` are reported
+   and recovered from, and snapshots are saved."
   (:require [cljn-qt.core :as qt]
             [cljn-qt.resource :as r]
+            [cljn-qt.task :as task]
             [cljn-qt.test :as t]
             [cvlab.cv :as cv]
             [cvlab.main :as main]
             [cvlab.pipeline :as p])
-  (:include "cljn_qt/native.hpp" "QLabel" "QPixmap"))
+  (:include "cljn_qt/native.hpp" "QLabel" "QPixmap" "QThread"))
 
 (cpp/raw "namespace cvlab_window_test {
 inline bool has_pixmap(long long id) {
@@ -31,6 +33,7 @@ inline bool grayscale(long long id) {
   return true;
 }
 inline bool save(long long id, QString const &path) { return jqt::widget(id)->grab().save(path); }
+inline void sleep_ms(int ms) { QThread::msleep(static_cast<unsigned long>(ms)); }
 }")
 
 (defonce failures (atom []))
@@ -53,6 +56,14 @@ inline bool save(long long id, QString const &path) { return jqt::widget(id)->gr
 
 (def video "target/window-test.avi")
 
+;; GUI-thread liveness probe: counts event-loop turns while a slow `process` runs.
+(defonce gui-ticks (atom 0))
+(defonce probing (atom false))
+(defn- probe! []
+  (when @probing
+    (swap! gui-ticks inc)
+    (qt/later! 20 probe!)))
+
 (defn -main [& _]
   (check "write test video" (cv/write-test-video! video {:width 320 :height 240 :frames 10 :fps 30}))
   (check "parse args" (= [{:kind :pattern :width 640 :height 480}
@@ -60,7 +71,7 @@ inline bool save(long long id, QString const &path) { return jqt::widget(id)->gr
                           {:kind :file :path "a.avi"}]
                          [(main/parse-args []) (main/parse-args ["--camera" "2"]) (main/parse-args ["--file" "a.avi"])]))
   (reset! p/pipeline []) ; the default pipeline is covered by panel-test
-  (let [frames0 (atom 0) live0 (atom 0)]
+  (let [frames0 (atom 0) live0 (atom 0) snap (atom nil)]
     (qt/run!
       (fn []
         (let [win (main/ui)
@@ -70,8 +81,9 @@ inline bool save(long long id, QString const &path) { return jqt::widget(id)->gr
           (steps 400
             #(do (check "frames flowing" (pos? (:frames @main/state)))
                  (check "pixmap shown" (cpp/cvlab_window_test.has_pixmap view))
-                 (check "status shows fps" (re-find #"test pattern · [0-9.]+ fps" (qt/get status :text)))
+                 (check "status shows fps" (re-find #"test pattern · [0-9.]+ fps · pipeline [0-9.]+ ms" (qt/get status :text)))
                  (check "colour frames" (not (cpp/cvlab_window_test.grayscale view)))
+                 (check "worker running" (= :running (task/status (:task (:worker @main/state)))))
                  (reset! live0 (r/live-count))
                  (cpp/cvlab_window_test.save win (str "target/window-pattern.png")))
             ;; Redefine process while running, as from the REPL.
@@ -85,30 +97,59 @@ inline bool save(long long id, QString const &path) { return jqt::widget(id)->gr
                  (cpp/cvlab_window_test.save win (str "target/window-canny.png"))
                  ;; Frames are released, not left to the finalizer.
                  (check (str "no frame leak: " @live0 " -> " (r/live-count))
-                        (<= (r/live-count) (+ @live0 2)))
+                        (<= (r/live-count) (+ @live0 6)))
                  (intern 'cvlab.main 'process (fn [_] (throw (ex-info "boom" {})))))
             #(do (check "process error shown" (re-find #"error: process: boom" (qt/get status :text)))
                  (reset! frames0 (:frames @main/state))
                  (intern 'cvlab.main 'process (fn [img] img)))
             #(do (check "recovers after fix" (> (:frames @main/state) @frames0))
                  (check "error cleared" (nil? (:error @main/state)))
+                 ;; A pipeline slower than the frame period must not freeze the GUI.
+                 (intern 'cvlab.main 'process (fn [img] (cpp/cvlab_window_test.sleep_ms 300) img))
+                 (reset! frames0 (:frames @main/state))
+                 (reset! gui-ticks 0)
+                 (reset! probing true)
+                 (probe!))
+            #(identity nil) ; slow process keeps running: let the average settle
+            #(do (reset! probing false)
+                 (check (str "GUI stays responsive under a slow process: " @gui-ticks " ticks")
+                        (> @gui-ticks 16))
+                 (check "slow process lowers the frame rate"
+                        (< (- (:frames @main/state) @frames0) 4))
+                 (check "proc-ms measures the slow step" (> (:proc-ms @main/state) 50))
+                 (intern 'cvlab.main 'process (fn [img] img)))
+            ;; Snapshot: the frame on screen, saved as PNG.
+            #(do (reset! snap (main/snapshot! "target/snapshots"))
+                 (check "snapshot path" (and (string? @snap) (re-find #"^target/snapshots/cvlab-.*\.png$" @snap)))
+                 (let [img (r/load-image @snap)]
+                   (check "snapshot is a frame" (= {:width 640 :height 480} (r/image-size img)))
+                   (r/release! img))
+                 (check "status shows saved path" (re-find #"saved target/snapshots/" (qt/get status :text)))
+                 (t/click! (t/find! win "snapshot")))
+            #(do (check "button saves too" (not= @snap (:last-snapshot @main/state)))
                  (main/set-source! {:kind :file :path video}))
             #(do (check "file source" (re-find #"^file target/window-test.avi · " (qt/get status :text)))
                  (check "one source open" (= 1 (cv/open-count)))
+                 (check "frames are the file's"
+                        (let [img (r/load-image (main/snapshot! "target/snapshots"))
+                              size (r/image-size img)]
+                          (r/release! img)
+                          (= {:width 320 :height 240} size)))
                  (reset! frames0 (:frames @main/state)))
             #(do (check "file loops" (> (:frames @main/state) (+ @frames0 5)))
-                 ;; The user picks "Camera 7"-style missing device via the combo's index 1 (camera 0;
-                 ;; absent in CI). If a camera exists, it simply runs.
+                 ;; Camera 0 is absent in CI. If a camera exists, it simply runs.
                  (t/choose! combo 1))
             #(do (check "camera choice handled"
-                        (or (some? (:source @main/state))
+                        (or (some? (:worker @main/state))
                             (re-find #"error: cvlab: camera 0 not available" (qt/get status :text))))
                  (check "sources not leaked" (<= (cv/open-count) 1))
                  (t/choose! combo 0))
-            #(check "back to pattern" (and (:source @main/state)
+            #(check "back to pattern" (and (:worker @main/state)
                                            (re-find #"^test pattern" (qt/get status :text))))))))
-    (main/close-source!)
-    (check "source closed on exit" (= 0 (cv/open-count))))
+    (main/stop-worker!)
+    (main/drop-current!)
+    (check "source closed on exit" (= 0 (cv/open-count)))
+    (check "frames released on exit" (= 0 (r/live-count))))
   (if (empty? @failures)
     (println "window frames, live process, sources and errors passed")
     (do (println "window test FAILED:" (pr-str @failures))

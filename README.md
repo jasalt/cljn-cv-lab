@@ -3,9 +3,13 @@
 An OpenCV desktop demo in ClojureNative (jank) with
 [cljn-qt](https://github.com/jasalt/cljn-qt). See [plan.md](plan.md).
 
-Status: plan steps 0–1. A window shows the test pattern, a camera or a video
-file. A `QTimer` grabs each frame, runs it through `cvlab.main/process`, and
-shows the result. You can redefine `process` from the REPL while it runs.
+Status: plan steps 0–3. A window shows the test pattern, a camera or a video
+file. A worker thread (`cljn-qt.task/worker`) grabs each frame and runs it
+through the pipeline; the GUI thread only shows the newest frame, so a slow
+pipeline lowers the frame rate without freezing the window. The pipeline is an
+atom of step maps, shown in a side panel (sliders, toggles, add/remove) that is
+a view of that atom. The Snapshot button saves the frame on screen as a PNG in
+`snapshots/`.
 
 ## Layout
 
@@ -13,7 +17,9 @@ shows the result. You can redefine `process` from the REPL while it runs.
 ../clojurenative  ../cljn-qt  cljn-cv-lab/
                                ├─ native/cvlab/cvlab.{hpp,cpp}  # all OpenCV code -> target/libcvlab.so
                                ├─ src/cvlab/cv.jank             # sources + ops, QImage handles, ex-info errors
-                               ├─ src/cvlab/main.jank           # window, QTimer frame loop
+                               ├─ src/cvlab/pipeline.jank       # pipeline atom, defmulti steps, run-pipeline
+                               ├─ src/cvlab/panel.jank          # side panel: view of the pipeline atom
+                               ├─ src/cvlab/main.jank           # window, worker, snapshot
                                ├─ test/cvlab/*_test.jank        # offscreen, no camera needed
                                └─ scripts/env.sh                # flags; builds libcvlab.so
 ```
@@ -36,16 +42,20 @@ devenv shell -- ./run-tests            # offscreen AOT tests
 
 From the REPL:
 
+See `examples/repl_demo.jank` for a tour. In short:
+
 ```clojure
 (in-ns 'cvlab.main)
-(defn process [img]                    ; next frame uses it
-  (let [g (cv/gray img)]
-    (try (cv/canny g 50 150) (finally (r/release! g)))))
+(swap! p/pipeline assoc-in [1 :k] 15)  ; the next frame and the panel follow
+(p/add-step! :threshold)
+(p/set-step! :gray (fn [img _] ...))   ; redefine a step (defmethod doesn't work over nREPL)
 (set-source! {:kind :file :path "target/window-test.avi"})
-@state                                 ; {:source :spec :frames :fps :error}
+(snapshot!)                            ; => "snapshots/cvlab-20261218-....png"
+@state                                 ; {:worker :spec :frames :fps :proc-ms :error}
 ```
 
-`process` gets a frame handle and returns one. If it returns a new handle,
+`process` runs on the worker thread (don't touch widgets in it). It gets a
+frame handle and returns one. If it returns a new handle,
 the loop releases the input. Release any intermediates yourself, as above:
 frames are about 1 MB each and the finalizer runs too late at 30 fps.
 

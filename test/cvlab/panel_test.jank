@@ -97,7 +97,8 @@ inline bool save(long long id, QString const &path) { return jqt::widget(id)->gr
           #(do (check "empty pipeline shows the raw frame" (< (cpp/cvlab_panel_test.binary_share view) 0.5))
                (check "no step controls left"
                       (nil? (try (ctl win "step-0-on") (catch cpp/jank.runtime.object_ref _ nil)))))))))
-  (main/close-source!)
+  (main/stop-worker!)
+  (main/drop-current!)
   (if (empty? @failures)
     (println "panel controls and pipeline atom stay in sync")
     (do (println "panel test FAILED:" (pr-str @failures))

@@ -1,22 +1,26 @@
 (ns cvlab.main
-  "Window: a QTimer on the GUI thread grabs a frame, runs `process`, and shows
-   the result in a QLabel (plan.md §4.4 option B). The side panel edits the
-   pipeline atom that `process` runs.
+  "Window: a worker thread (cljn-qt.task/worker) grabs frames and runs
+   `process` (plan.md §4.4 option A). The GUI thread only shows the newest
+   frame in a QLabel, so a slow pipeline lowers the frame rate but never
+   freezes the window. The side panel edits the pipeline atom that `process`
+   runs.
 
    From the REPL (./dev):
      (require '[cvlab.pipeline :as p])
      (swap! p/pipeline conj {:op :threshold :t 128})   ; next frame, panel too
-     (defmethod p/step :gray [img _] ...)             ; redefine a step
+     (p/set-step! :gray (fn [img _] ...))             ; redefine a step
      (defn process [img] (cv/canny img 50 150))       ; or bypass the pipeline
      (set-source! {:kind :camera :index 0})
+     (snapshot!)                                       ; PNG of the frame on screen
      @state"
   (:require [cljn-qt.core :as qt]
             [cljn-qt.native :as n]
             [cljn-qt.resource :as r]
+            [cljn-qt.task :as task]
             [cvlab.cv :as cv]
             [cvlab.panel :as panel]
             [cvlab.pipeline :as p])
-  (:include "cljn_qt/native.hpp" "cljn_qt/resource.hpp" "QLabel" "QPixmap"))
+  (:include "cljn_qt/native.hpp" "cljn_qt/resource.hpp" "QLabel" "QPixmap" "QThread" "QDir" "QDateTime"))
 
 (cpp/raw "namespace cvlab_ui {
 // The label scales the frame itself, so its size hint must not follow
@@ -31,72 +35,115 @@ inline void show_frame(QLabel *l, QImage const &img) {
   l->setPixmap(QPixmap::fromImage(img.scaled(l->size(), Qt::KeepAspectRatio, Qt::FastTransformation)));
 }
 inline void clear_frame(QLabel *l, QString const &text) { l->clear(); l->setText(text); }
+inline void sleep_ms(int ms) { QThread::msleep(static_cast<unsigned long>(ms)); }
+// Creates dir and returns a fresh PNG path in it.
+inline QString snapshot_path(QString const &dir) {
+  QDir().mkpath(dir);
+  return QDir(dir).filePath(QStringLiteral(\"cvlab-\") +
+                            QDateTime::currentDateTime().toString(QStringLiteral(\"yyyyMMdd-HHmmss-zzz\")) +
+                            QStringLiteral(\".png\"));
+}
 }")
 
-(def tick-ms 33)
+(def frame-ms "Target frame period for sources that don't block (pattern, file)." 33)
 
 (def default-source {:kind :pattern :width 640 :height 480})
 
 (defonce state
-  ;; :source  open source id or nil   :spec  what it was opened from
-  ;; :frames  frames shown            :fps   measured, updated twice a second
-  ;; :error   last error message or nil
-  (atom {:source nil :spec nil :frames 0 :fps 0.0 :error nil}))
+  ;; :worker  {:task t :closed atom :spec spec} while a source is running
+  ;; :spec    what was last opened       :frames  frames shown
+  ;; :fps     shown frames per second, updated twice a second
+  ;; :proc-ms moving average of pipeline time per frame, measured on the worker
+  ;; :error   last error message or nil  :last-snapshot  path or nil
+  (atom {:worker nil :spec nil :frames 0 :fps 0.0 :proc-ms 0.0 :error nil :last-snapshot nil}))
 
 ;; Widget ids, set by ui.
 (defonce view (atom nil))
 (defonce status (atom nil))
-(defonce timer (atom nil))
 
 (defn process
-  "Frame in, frame out; called for every frame on the GUI thread. Runs the
+  "Frame in, frame out; called for every frame on the worker thread. Runs the
    pipeline atom by default; redefine from the REPL to bypass it. Return the
-   input or a new handle (the input is then released)."
+   input or a new handle (the input is then released). Don't touch Qt widgets
+   here."
   [img]
   (p/run-pipeline img @p/pipeline))
 
-(defn- status-text [{:keys [spec fps frames error source]}]
+(defn- status-text [{:keys [spec fps proc-ms frames error worker last-snapshot]}]
   (str (case (:kind spec)
          :pattern "test pattern"
          :camera (str "camera " (:index spec 0))
          :file (str "file " (:path spec))
          "no source")
-       (when source (str " · " (format "{:.1f}" (double fps)) " fps · " frames " frames"))
+       (when worker
+         (str " · " (format "{:.1f}" (double fps)) " fps · pipeline "
+              (format "{:.1f}" (double proc-ms)) " ms · " frames " frames"))
+       (when last-snapshot (str " · saved " last-snapshot))
        (when error (str " · error: " error))))
 
 (defn- show-status! []
   (when @status (qt/set! @status :text (status-text @state))))
 
-;; ---- sources -----------------------------------------------------------------
+(defn- note-error!
+  "Record an error from any thread and refresh the status line."
+  [msg]
+  (swap! state assoc :error msg)
+  (qt/later! 0 #(show-status!)))
 
-(defn close-source! []
-  (when-let [id (:source @state)] (cv/close! id))
-  (swap! state assoc :source nil))
+(defn- clear-error! []
+  (when (:error @state)
+    (swap! state assoc :error nil)
+    (qt/later! 0 #(show-status!))))
 
-(defn set-source!
-  "Close the current source and open spec (see cvlab.cv/open!). On failure
-   the error is shown and no source is open. Returns the new id or nil.
-   Runs on the GUI thread, so it never interleaves with a tick! (safe from
-   the REPL)."
-  [spec]
-  (qt/gui
-   (fn []
-     (close-source!)
-     (try
-       (let [id (cv/open! spec)]
-         (swap! state assoc :source id :spec spec :error nil)
-         id)
-       (catch cpp/jank.runtime.object_ref e
-         (swap! state assoc :spec spec :error (or (ex-message e) (pr-str e)))
-         (when @view (n/with [l QLabel @view] (cpp/cvlab_ui.clear_frame l (str "No source: " (:error @state)))))
-         (show-status!)
-         nil)))))
-
-;; ---- frame loop ----------------------------------------------------------------
+;; ---- time -------------------------------------------------------------------------
 
 (defn- now-seconds []
   (let [since-epoch (cpp/.time_since_epoch (cpp/std.chrono.steady_clock.now))]
     (cpp/.count (cpp/cast (std.chrono.duration double) since-epoch))))
+
+;; ---- worker: grab + process, off the GUI thread ----------------------------------------
+
+(defn- produce-frames
+  "The worker body. Owns its source: opens it, closes it when cancelled or
+   failed, and releases the frame it last published. `slot` holds the newest
+   unshown frame (older ones are released here, so frames are dropped rather
+   than queued); the tokens sent with emit! only wake the GUI thread."
+  [spec slot closed {:keys [cancelled? emit!]}]
+  (let [src (cv/open! spec)
+        paced? (not= :camera (:kind spec))]
+    (try
+      (while (not (cancelled?))
+        (let [t0 (now-seconds)
+              frame (cv/grab src)
+              out (try
+                    (let [o (process frame)]
+                      (when-not (identical? o frame) (r/release! frame))
+                      o)
+                    (catch cpp/jank.runtime.object_ref e
+                      (when-not (r/released? frame) (r/release! frame))
+                      (note-error! (str "process: " (or (ex-message e) (pr-str e))))
+                      nil))
+              spent (- (now-seconds) t0)]
+          (when out
+            (clear-error!)
+            (swap! state update :proc-ms #(+ (* 0.9 %) (* 0.1 (* 1000.0 spent))))
+            (when-let [old (first (swap-vals! slot (constantly out)))] (r/release! old))
+            (emit! :frame))
+          ;; A failing process would spin; a pattern or file has no natural pace.
+          (let [wait-ms (if out
+                          (if paced? (- frame-ms (* 1000.0 spent)) 0)
+                          100)]
+            (when (pos? wait-ms) (cpp/cvlab_ui.sleep_ms (cpp/cast cpp/int wait-ms))))))
+      (finally
+        (when-let [old (first (swap-vals! slot (constantly nil)))] (r/release! old))
+        (cv/close! src)
+        (reset! closed true)))))
+
+;; ---- GUI side: show the newest frame ---------------------------------------------------
+
+(defonce ^:private current
+  ;; The frame on screen, kept for snapshot!. Released when replaced.
+  (atom nil))
 
 (defonce ^:private fps-window (atom {:t 0.0 :n 0}))
 
@@ -109,29 +156,82 @@ inline void clear_frame(QLabel *l, QString const &text) { l->clear(); l->setText
       (when (pos? t0) (swap! state assoc :fps (/ n dt)))
       (reset! fps-window {:t t :n 0}))))
 
-(defn tick!
-  "Grab, process and show one frame. Errors stay on screen; a source that
-   fails to grab is closed, a failing `process` is retried next frame
-   (fix it from the REPL)."
+(defn drop-current! []
+  (when-let [old (first (swap-vals! current (constantly nil)))] (r/release! old)))
+
+(defn- show-latest!
+  "GUI thread: show the frame waiting in slot, if any."
+  [slot]
+  (when-let [out (first (swap-vals! slot (constantly nil)))]
+    (n/with [l QLabel @view] (cpp/cvlab_ui.show_frame l out))
+    (when-let [old (first (swap-vals! current (constantly out)))] (r/release! old))
+    (count-frame!)
+    (show-status!)))
+
+;; ---- sources -----------------------------------------------------------------
+
+(defn cancel-worker!
+  "Stop the running worker without waiting; it closes its own source. Safe
+   on any thread."
   []
-  (when-let [src (:source @state)]
-    (let [frame (try (cv/grab src)
-                     (catch cpp/jank.runtime.object_ref e
-                       (swap! state assoc :error (ex-message e))
-                       (close-source!)
-                       nil))]
-      (when frame
-        (try
-          (let [out (process frame)]
-            (when-not (identical? out frame) (r/release! frame))
-            (n/with [l QLabel @view] (cpp/cvlab_ui.show_frame l out))
-            (r/release! out)
-            (swap! state assoc :error nil)
-            (count-frame!))
-          (catch cpp/jank.runtime.object_ref e
-            (when-not (r/released? frame) (r/release! frame))
-            (swap! state assoc :error (str "process: " (or (ex-message e) (pr-str e)))))))))
-  (show-status!))
+  (when-let [{t :task} (:worker @state)]
+    (task/cancel! t)
+    (swap! state assoc :worker nil)))
+
+(defn stop-worker!
+  "Cancel the worker and wait up to timeout-ms for it to close its source."
+  ([] (stop-worker! 3000))
+  ([timeout-ms]
+   (let [closed (:closed (:worker @state))]
+     (cancel-worker!)
+     (when closed
+       (loop [left timeout-ms]
+         (when (and (not @closed) (pos? left))
+           (cpp/cvlab_ui.sleep_ms 10)
+           (recur (- left 10))))))))
+
+(defn set-source!
+  "Stop the current worker and start one for spec (see cvlab.cv/open!). The
+   worker opens the source, so an unavailable camera shows up as an error in
+   the status line rather than an exception here. Returns spec. Runs on the
+   GUI thread."
+  [spec]
+  (qt/gui
+   (fn []
+     (cancel-worker!)
+     (let [slot (atom nil)
+           closed (atom false)
+           t (task/worker
+              (fn [ctx] (produce-frames spec slot closed ctx))
+              {:max-buffered 2
+               :on-event (fn [_] (show-latest! slot))
+               :on-error (fn [e]
+                           ;; A failed worker has closed its source already.
+                           (swap! state assoc :worker nil :error (or (ex-message e) (pr-str e)))
+                           (drop-current!)
+                           (when @view
+                             (n/with [l QLabel @view]
+                               (cpp/cvlab_ui.clear_frame l (str "No source: " (:error @state)))))
+                           (show-status!))
+               :owner @view})]
+       (swap! state assoc :worker {:task t :closed closed :spec spec} :spec spec :error nil)
+       (show-status!)
+       spec))))
+
+;; ---- snapshot ---------------------------------------------------------------------
+
+(defn snapshot!
+  "Save the frame on screen as a PNG in dir (default \"snapshots\"). Returns
+   the path, or nil when no frame has been shown yet."
+  ([] (snapshot! "snapshots"))
+  ([dir]
+   (if-let [f @current]
+     (let [path (str (cpp/cvlab_ui.snapshot_path (str dir)))]
+       (r/save-image! f path)
+       (swap! state assoc :last-snapshot path)
+       (show-status!)
+       path)
+     (do (note-error! "no frame to save yet") nil))))
 
 ;; ---- window ---------------------------------------------------------------------
 
@@ -142,7 +242,7 @@ inline void clear_frame(QLabel *l, QString const &text) { l->clear(); l->setText
         extra))
 
 (defn ui
-  "Build and show the window, opening `spec`. Returns the window id."
+  "Build and show the window, starting a worker for `spec`. Returns the window id."
   ([] (ui default-source))
   ([spec]
    (let [files (filter #(= :file (:kind %)) [spec])
@@ -154,19 +254,18 @@ inline void clear_frame(QLabel *l, QString const &text) { l->clear(); l->setText
          _ (qt/make :QLabel {:text "Source:"} bar)
          combo (qt/make :QComboBox {:object-name "source" :items (source-items files)} bar)
          _ (qt/make :QWidget {:stretch 1} bar)
+         snap (qt/make :QPushButton {:object-name "snapshot" :text "Snapshot"} bar)
          v (qt/make :QLabel {:object-name "view" :stretch 1} left)
-         s (qt/make :QLabel {:object-name "status"} left)
-         t (qt/make :QTimer {:interval tick-ms :object-name "ticker"} win)]
+         s (qt/make :QLabel {:object-name "status"} left)]
      (n/with [l QLabel v] (cpp/cvlab_ui.setup_view l))
-     (reset! view v) (reset! status s) (reset! timer t)
+     (reset! view v) (reset! status s)
      (qt/select-value! combo spec)
      (panel/mount! side)
      ;; Vars, so REPL redefinitions apply to the running window.
      (qt/on! combo :current-index-changed (fn [_] (#'set-source! (qt/current-data combo))))
-     (qt/on! t :timeout #(#'tick!))
+     (qt/on! snap :clicked (fn [] (#'snapshot!)))
      (set-source! spec)
      (qt/set! win :size {:width 1080 :height 640})
-     (qt/invoke! t :start)
      (qt/show! win)
      win)))
 
@@ -185,4 +284,4 @@ inline void clear_frame(QLabel *l, QString const &text) { l->clear(); l->setText
   (let [spec (parse-args args)]
     (try
       (qt/run! #(ui spec) {:nrepl? true})
-      (finally (close-source!)))))
+      (finally (stop-worker!) (drop-current!)))))
