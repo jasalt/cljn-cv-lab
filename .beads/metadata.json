@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "embedded",
+  "dolt_database": "cljn_cv_lab",
+  "project_id": "8af1f9c6-91f5-4aa7-af34-67c54838c5cc"
+}
