@@ -3,7 +3,7 @@
 An OpenCV desktop demo in ClojureNative (jank) with
 [cljn-qt](https://github.com/jasalt/cljn-qt). See [plan.md](plan.md).
 
-Status: plan steps 0–3. A window shows the test pattern, a camera or a video
+Status: plan steps 0–4. A window shows the test pattern, a camera or a video
 file. A worker thread (`cljn-qt.task/worker`) grabs each frame and runs it
 through the pipeline; the GUI thread only shows the newest frame, so a slow
 pipeline lowers the frame rate without freezing the window. The pipeline is an
@@ -16,7 +16,7 @@ a view of that atom. The Snapshot button saves the frame on screen as a PNG in
 ```
 ../clojurenative  ../cljn-qt  cljn-cv-lab/
                                ├─ native/cvlab/cvlab.{hpp,cpp}  # all OpenCV code -> target/libcvlab.so
-                               ├─ src/cvlab/cv.jank             # sources + ops, QImage handles, ex-info errors
+                               ├─ src/cvlab/vision.jank         # sources + ops on Mat handles, ex-info errors
                                ├─ src/cvlab/pipeline.jank       # pipeline atom, defmulti steps, run-pipeline
                                ├─ src/cvlab/panel.jank          # side panel: view of the pipeline atom
                                ├─ src/cvlab/main.jank           # window, worker, snapshot
@@ -24,9 +24,9 @@ a view of that atom. The Snapshot button saves the frame on screen as a PNG in
                                └─ scripts/env.sh                # flags; builds libcvlab.so
 ```
 
-OpenCV headers are compiled only into `libcvlab.so`. ClojureNative includes
-`cvlab.hpp`, which uses only Qt types, so the JIT never parses OpenCV
-templates (plan §5). Frames are cljn-qt `QImage` resource handles.
+Only `opencv2/core.hpp` (for `cv::Mat`) is visible to ClojureNative; imgproc
+and videoio stay inside `libcvlab.so`, so the JIT parses little OpenCV
+(plan §5).
 
 ## Running
 
@@ -59,8 +59,33 @@ frame handle and returns one. If it returns a new handle,
 the loop releases the input. Release any intermediates yourself, as above:
 frames are about 1 MB each and the finalizer runs too late at 30 fps.
 
+## Mat handles and a benchmark
+
+Frames are `cv::Mat` resource handles (`native/cvlab/mat_handle.hpp`, shaped
+like `cljn-qt.resource`'s `QImage` handles). Ops take and return Mats, so
+nothing converts between steps. Only the display (`mat_view` wraps the Mat's
+buffer without copying) and snapshots touch Qt types. The `image-*` ops on
+`QImage` handles remain as the baseline.
+
+`./run-bench` (AOT, 640×480 BGR, gray → blur 5 → canny, this VM, 400 frames):
+
+| | per frame |
+|---|---|
+| Mat handles, 3 ops | 0.49 ms |
+| QImage handles, 3 ops | 0.98 ms |
+| one op (gray), Mat / QImage | 0.02 ms / 0.30 ms |
+| pattern source alone | 1.56 ms |
+| source + 3 ops, Mat / QImage | 2.17 ms / 2.58 ms |
+
+The handle path adds almost nothing per op, and dropping conversions halves
+the chain. With the synthetic source (drawing is CPU-heavy) the end-to-end gain
+is 16%; a camera or file source would make the pipeline a larger share. No
+handles leak in any variant. Not compared with Python/PySide yet.
+
 ## Notes
 
+- Don't name a namespace `cvlab.cv`: it becomes the C++ namespace `cvlab::cv`
+  and hides `::cv::Mat` in generated code. The JIT tolerates it, AOT doesn't.
 - `build.sh` uses a module cache per target (`target/_cache/<name>`). A
   shared cache made the second target's build fail in the JIT linker while
   it loaded `cljn_qt/resource.o`.

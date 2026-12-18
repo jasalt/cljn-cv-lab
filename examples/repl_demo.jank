@@ -3,7 +3,7 @@
 ;; frame, and the side panel follows because it is a view of the atom.
 
 (in-ns 'cvlab.main)
-(require '[cvlab.pipeline :as p] '[cvlab.cv :as cv] '[cljn-qt.resource :as r])
+(require '[cvlab.pipeline :as p] '[cvlab.vision :as cv] '[cljn-qt.resource :as r])
 
 ;; 1. The pipeline is data.
 @p/pipeline
@@ -21,13 +21,13 @@
 (p/set-step! :gray
   (fn [img _]
     (let [g (cv/gray img)]
-      (try (cv/threshold g 60) (finally (r/release! g))))))
+      (try (cv/threshold g 60) (finally (cv/release! g))))))
 
 ;; 4. Define a new op and give it panel controls.
 (p/set-step! :invert
   (fn [img _]
     (let [g (cv/gray img)]
-      (try (cv/threshold g 0) (finally (r/release! g))))))
+      (try (cv/threshold g 0) (finally (cv/release! g))))))
 (alter-var-root #'p/specs assoc :invert {:label "invert-ish"})
 (p/add-step! :invert)
 

@@ -15,12 +15,12 @@
      @state"
   (:require [cljn-qt.core :as qt]
             [cljn-qt.native :as n]
-            [cljn-qt.resource :as r]
             [cljn-qt.task :as task]
-            [cvlab.cv :as cv]
+            [cvlab.vision :as cv]
             [cvlab.panel :as panel]
             [cvlab.pipeline :as p])
-  (:include "cljn_qt/native.hpp" "cljn_qt/resource.hpp" "QLabel" "QPixmap" "QThread" "QDir" "QDateTime"))
+  (:include "cljn_qt/native.hpp" "cljn_qt/resource.hpp" "QLabel" "QPixmap" "QThread" "QDir" "QDateTime"
+            "cvlab/mat_handle.hpp"))
 
 (cpp/raw "namespace cvlab_ui {
 // The label scales the frame itself, so its size hint must not follow
@@ -31,8 +31,9 @@ inline void setup_view(QLabel *l) {
   l->setAlignment(Qt::AlignCenter);
   l->setStyleSheet(QStringLiteral(\"background: #202020; color: #c0c0c0;\"));
 }
-inline void show_frame(QLabel *l, QImage const &img) {
-  l->setPixmap(QPixmap::fromImage(img.scaled(l->size(), Qt::KeepAspectRatio, Qt::FastTransformation)));
+// Scales straight from the Mat's buffer (no QImage copy) into the pixmap.
+inline void show_frame(QLabel *l, cv::Mat const &m) {
+  l->setPixmap(QPixmap::fromImage(cvlab::mat_view(m).scaled(l->size(), Qt::KeepAspectRatio, Qt::FastTransformation)));
 }
 inline void clear_frame(QLabel *l, QString const &text) { l->clear(); l->setText(text); }
 inline void sleep_ms(int ms) { QThread::msleep(static_cast<unsigned long>(ms)); }
@@ -117,17 +118,17 @@ inline QString snapshot_path(QString const &dir) {
               frame (cv/grab src)
               out (try
                     (let [o (process frame)]
-                      (when-not (identical? o frame) (r/release! frame))
+                      (when-not (identical? o frame) (cv/release! frame))
                       o)
                     (catch cpp/jank.runtime.object_ref e
-                      (when-not (r/released? frame) (r/release! frame))
+                      (when-not (cv/released? frame) (cv/release! frame))
                       (note-error! (str "process: " (or (ex-message e) (pr-str e))))
                       nil))
               spent (- (now-seconds) t0)]
           (when out
             (clear-error!)
             (swap! state update :proc-ms #(+ (* 0.9 %) (* 0.1 (* 1000.0 spent))))
-            (when-let [old (first (swap-vals! slot (constantly out)))] (r/release! old))
+            (when-let [old (first (swap-vals! slot (constantly out)))] (cv/release! old))
             (emit! :frame))
           ;; A failing process would spin; a pattern or file has no natural pace.
           (let [wait-ms (if out
@@ -135,7 +136,7 @@ inline QString snapshot_path(QString const &dir) {
                           100)]
             (when (pos? wait-ms) (cpp/cvlab_ui.sleep_ms (cpp/cast cpp/int wait-ms))))))
       (finally
-        (when-let [old (first (swap-vals! slot (constantly nil)))] (r/release! old))
+        (when-let [old (first (swap-vals! slot (constantly nil)))] (cv/release! old))
         (cv/close! src)
         (reset! closed true)))))
 
@@ -157,14 +158,14 @@ inline QString snapshot_path(QString const &dir) {
       (reset! fps-window {:t t :n 0}))))
 
 (defn drop-current! []
-  (when-let [old (first (swap-vals! current (constantly nil)))] (r/release! old)))
+  (when-let [old (first (swap-vals! current (constantly nil)))] (cv/release! old)))
 
 (defn- show-latest!
   "GUI thread: show the frame waiting in slot, if any."
   [slot]
   (when-let [out (first (swap-vals! slot (constantly nil)))]
     (n/with [l QLabel @view] (cpp/cvlab_ui.show_frame l out))
-    (when-let [old (first (swap-vals! current (constantly out)))] (r/release! old))
+    (when-let [old (first (swap-vals! current (constantly out)))] (cv/release! old))
     (count-frame!)
     (show-status!)))
 
@@ -191,7 +192,7 @@ inline QString snapshot_path(QString const &dir) {
            (recur (- left 10))))))))
 
 (defn set-source!
-  "Stop the current worker and start one for spec (see cvlab.cv/open!). The
+  "Stop the current worker and start one for spec (see cvlab.vision/open!). The
    worker opens the source, so an unavailable camera shows up as an error in
    the status line rather than an exception here. Returns spec. Runs on the
    GUI thread."
@@ -227,7 +228,7 @@ inline QString snapshot_path(QString const &dir) {
   ([dir]
    (if-let [f @current]
      (let [path (str (cpp/cvlab_ui.snapshot_path (str dir)))]
-       (r/save-image! f path)
+       (cv/save! f path)
        (swap! state assoc :last-snapshot path)
        (show-status!)
        path)

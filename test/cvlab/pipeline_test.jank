@@ -2,7 +2,7 @@
   "Step 2 (data half): steps are maps, dispatch is a defmulti, intermediates
    are released, a throwing step leaks nothing, and the atom editors work."
   (:require [cljn-qt.resource :as r]
-            [cvlab.cv :as cv]
+            [cvlab.vision :as cv]
             [cvlab.pipeline :as p]))
 
 (defonce failures (atom []))
@@ -13,7 +13,7 @@
        (catch cpp/jank.runtime.object_ref e (or (ex-message e) "thrown"))))
 
 (defn- edge-pixels [img]
-  (count (filter #(= "#ffffff" (r/pixel img % 40)) (range 320))))
+  (count (filter #(= "#ffffff" (cv/pixel img % 40)) (range 320))))
 
 (defn -main [& _]
   (let [src (cv/open! {:kind :pattern :width 320 :height 240})
@@ -21,8 +21,8 @@
         live0 (r/live-count)]
     ;; defmulti dispatch on keyword :op
     (let [g (p/step frame {:op :gray})]
-      (check "defmulti :gray" (= {:width 320 :height 240} (r/image-size g)))
-      (r/release! g))
+      (check "defmulti :gray" (= {:width 320 :height 240} (cv/size g)))
+      (cv/release! g))
     (check "unknown op throws" (re-find #"unknown op :nope" (str (thrown #(p/step frame {:op :nope})))))
     ;; empty / all-off pipelines return the input itself
     (check "empty pipeline is identity" (identical? frame (p/run-pipeline frame [])))
@@ -32,14 +32,14 @@
     (let [out (p/run-pipeline frame @p/pipeline)]
       (check "default pipeline makes edges" (pos? (edge-pixels out)))
       (check "no intermediates left" (= (inc live0) (r/live-count)))
-      (r/release! out))
+      (cv/release! out))
     (check "released back to baseline" (= live0 (r/live-count)))
     ;; :on? false skips a step: without canny the result is not binary
     (let [off (p/run-pipeline frame [{:op :gray} {:op :canny :on? false}])
           on (p/run-pipeline frame [{:op :gray} {:op :canny}])]
-      (check "disabled step skipped" (not= (r/pixel off 100 100) nil))
+      (check "disabled step skipped" (not= (cv/pixel off 100 100) nil))
       (check "enabled step applied" (not= (edge-pixels off) (edge-pixels on)))
-      (r/release! off) (r/release! on))
+      (cv/release! off) (cv/release! on))
     ;; a step that throws midway releases what it made
     (let [live (r/live-count)]
       (check "throwing step rethrows"
@@ -62,9 +62,9 @@
     ;; redefine a method while "running"
     (defmethod p/step :gray [img _] (cv/threshold img 100))
     (let [out (p/run-pipeline frame [{:op :gray}])]
-      (check "defmethod redefinition applies" (every? #(re-matches #"#(00|ff)(00|ff)(00|ff)" %) (map #(r/pixel out % 100) (range 0 320 9))))
-      (r/release! out))
-    (r/release! frame)
+      (check "defmethod redefinition applies" (every? #(re-matches #"#(00|ff)(00|ff)(00|ff)" %) (map #(cv/pixel out % 100) (range 0 320 9))))
+      (cv/release! out))
+    (cv/release! frame)
     (cv/close! src))
   (check "sources closed" (= 0 (cv/open-count)))
   (if (empty? @failures)

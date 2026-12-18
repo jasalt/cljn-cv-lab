@@ -7,8 +7,7 @@
    `swap!` it from the REPL or the side panel; the next frame uses it.
    Add an op with `(defmethod step :my-op [img s] ...)` and a `specs` entry
    so the panel can show it."
-  (:require [cljn-qt.resource :as r]
-            [cvlab.cv :as cv]))
+  (:require [cvlab.vision :as cv]))
 
 (def specs
   "Op metadata for the panel: label, parameters (with slider ranges) and
@@ -84,7 +83,7 @@
    it); intermediates are released at once, also when a step throws."
   [img steps]
   (let [cur (atom img)
-        drop! (fn [] (when-not (identical? @cur img) (r/release! @cur)))]
+        drop! (fn [] (when-not (identical? @cur img) (cv/release! @cur)))]
     (try
       (doseq [s steps :when (on? s)]
         (let [out (step @cur s)]

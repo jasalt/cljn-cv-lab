@@ -11,8 +11,8 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 qt_src=${CLJN_QT_SRC:-$root/../cljn-qt/src}
 [[ -f $qt_src/cljn_qt/core.jank ]] || { echo "cljn-cv-lab: cljn-qt not found at $qt_src (set CLJN_QT_SRC)" >&2; exit 1; }
 
-# OpenCV modules the library uses. The JIT never parses OpenCV headers: only
-# native/cvlab/cvlab.hpp (Qt types) is included from ClojureNative.
+# OpenCV modules the library uses. ClojureNative's JIT parses only
+# opencv2/core.hpp (through native/cvlab/cvlab.hpp), never imgproc/videoio.
 cv_libs=(-lopencv_core -lopencv_imgproc -lopencv_videoio)
 
 # target/libcvlab.so: all OpenCV code. Rebuilt when native/ changes.
@@ -29,11 +29,15 @@ fi
 
 # Keep Qt macros out of native identifiers and generated closure members.
 jank_flags=(-D QT_NO_KEYWORDS)
-for f in $(pkg-config --cflags --libs Qt6Widgets); do
+# opencv4 cflags: the JIT parses opencv2/core.hpp (for cv::Mat) via cvlab.hpp.
+for f in $(pkg-config --cflags --libs Qt6Widgets) $(pkg-config --cflags-only-I opencv4); do
   case $f in
     -I*|-D*|-L*) jank_flags+=("${f:0:2}" "${f:2}") ;;
     -l*) jank_flags+=("$f") ;;
   esac
 done
-jank_flags+=(-L "$root/target" -lcvlab -I "$root/src" -I "$root/native" -I "$qt_src")
-module_path=src:test:$qt_src
+# vision.o uses cv::Mat directly (copy constructor, destructor), so the AOT
+# link needs opencv_core itself, not just through libcvlab.so.
+for f in $(pkg-config --libs-only-L opencv4); do jank_flags+=("${f:0:2}" "${f:2}"); done
+jank_flags+=(-lopencv_core -L "$root/target" -lcvlab -I "$root/src" -I "$root/native" -I "$qt_src")
+module_path=src:test:bench:$qt_src

@@ -8,7 +8,7 @@
             [cljn-qt.resource :as r]
             [cljn-qt.task :as task]
             [cljn-qt.test :as t]
-            [cvlab.cv :as cv]
+            [cvlab.vision :as cv]
             [cvlab.main :as main]
             [cvlab.pipeline :as p])
   (:include "cljn_qt/native.hpp" "QLabel" "QPixmap" "QThread"))
@@ -92,7 +92,7 @@ inline void sleep_ms(int ms) { QThread::msleep(static_cast<unsigned long>(ms)); 
                  ;; Intermediates must be released too.
                  (intern 'cvlab.main 'process (fn [img] (let [b (cv/blur img 5)]
                                                           (try (cv/canny b 50 150)
-                                                               (finally (r/release! b)))))))
+                                                               (finally (cv/release! b)))))))
             #(do (check "edge pipeline" (cpp/cvlab_window_test.grayscale view))
                  (cpp/cvlab_window_test.save win (str "target/window-canny.png"))
                  ;; Frames are released, not left to the finalizer.

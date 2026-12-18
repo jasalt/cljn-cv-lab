@@ -1,12 +1,17 @@
 #pragma once
-// Thin interface to target/libcvlab.so (native/cvlab/cvlab.cpp).
+// Interface to target/libcvlab.so (native/cvlab/cvlab.cpp).
 //
-// OpenCV stays inside the library: this header includes no OpenCV headers,
-// so ClojureNative's JIT parses only Qt value types. Frames cross as QImage,
-// which cljn-qt's resource.hpp converts to and from handles. Sources are
-// integer ids owned by a C++ registry. Errors are std::runtime_error or
-// cv::Exception (both std::exception).
+// Only opencv2/core.hpp is included (for cv::Mat); imgproc, videoio and the
+// rest stay inside the library, so ClojureNative's JIT parses little OpenCV.
+// Two frame representations:
+//   cv::Mat  the pipeline's currency. mat_handle.hpp makes it a cljn-qt style
+//            resource handle (reference counted, so copies are cheap).
+//   QImage   the step 1-3 API (gray/blur/canny below), kept as the benchmark
+//            baseline and for code that only needs Qt types.
+// Sources are integer ids owned by a C++ registry. Errors are
+// std::runtime_error or cv::Exception (both std::exception).
 
+#include <opencv2/core.hpp>
 #include <QImage>
 #include <QString>
 
@@ -30,6 +35,26 @@ namespace cvlab
   QImage blur(QImage const &img, int k); // Gaussian, kernel forced odd
   QImage canny(QImage const &img, double lo, double hi);
   QImage threshold(QImage const &img, double t); // binary, per channel
+
+  // ---- cv::Mat API: no conversion between steps -----------------------------------
+  // The next frame as a new Mat (8-bit, BGR or gray). Same errors as grab().
+  cv::Mat grab_mat(long long id);
+  // Ops never modify their input; each returns a new Mat.
+  cv::Mat mat_gray(cv::Mat const &m);
+  cv::Mat mat_blur(cv::Mat const &m, int k);
+  cv::Mat mat_canny(cv::Mat const &m, double lo, double hi);
+  cv::Mat mat_threshold(cv::Mat const &m, double t);
+  int mat_width(cv::Mat const &m);
+  int mat_height(cv::Mat const &m);
+  int mat_channels(cv::Mat const &m);
+  // Display and I/O boundary. mat_view shares m's buffer where Qt allows it
+  // (3- and 1-channel 8-bit with 4-byte aligned rows), else copies: keep m
+  // alive while using the result and don't modify it.
+  QImage mat_view(cv::Mat const &m);
+  QImage mat_to_image(cv::Mat const &m); // always a copy
+  cv::Mat image_to_mat(QImage const &img);
+  bool mat_save(cv::Mat const &m, QString const &path); // format from the extension
+  QString mat_pixel(cv::Mat const &m, int x, int y);    // "#rrggbb"
 
   // ---- misc -------------------------------------------------------------------
   QString version(); // CV_VERSION

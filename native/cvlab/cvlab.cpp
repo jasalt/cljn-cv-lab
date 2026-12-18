@@ -7,6 +7,7 @@
 #include <opencv2/core/utils/logger.hpp>
 
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <memory>
 #include <mutex>
@@ -232,39 +233,90 @@ namespace cvlab
     return to_qimage(f);
   }
 
-  QImage gray(QImage const &img)
+  // ---- cv::Mat ops ---------------------------------------------------------------
+
+  cv::Mat grab_mat(long long id)
   {
-    auto const in{ to_mat(img) };
-    if(in.channels() == 1)
+    auto const s{ find(id) };
+    cv::Mat f;
+    std::lock_guard l{ s->m };
+    if(!s->read(f))
     {
-      return to_qimage(in);
+      throw std::runtime_error{ "cvlab: source " + std::to_string(id) + " has no frame" };
     }
-    cv::Mat out;
-    cv::cvtColor(in, out, cv::COLOR_BGR2GRAY);
-    return to_qimage(out);
+    return f;
   }
 
-  QImage blur(QImage const &img, int k)
+  cv::Mat mat_gray(cv::Mat const &m)
+  {
+    if(m.channels() == 1)
+    {
+      return m;
+    }
+    cv::Mat out;
+    cv::cvtColor(m, out, cv::COLOR_BGR2GRAY);
+    return out;
+  }
+
+  cv::Mat mat_blur(cv::Mat const &m, int k)
   {
     k = std::max(1, k) | 1;
     cv::Mat out;
-    cv::GaussianBlur(to_mat(img), out, { k, k }, 0);
-    return to_qimage(out);
+    cv::GaussianBlur(m, out, { k, k }, 0);
+    return out;
   }
 
+  cv::Mat mat_canny(cv::Mat const &m, double lo, double hi)
+  {
+    cv::Mat out;
+    cv::Canny(m, out, lo, hi);
+    return out;
+  }
+
+  cv::Mat mat_threshold(cv::Mat const &m, double t)
+  {
+    cv::Mat out;
+    cv::threshold(m, out, t, 255, cv::THRESH_BINARY);
+    return out;
+  }
+
+  int mat_width(cv::Mat const &m) { return m.cols; }
+  int mat_height(cv::Mat const &m) { return m.rows; }
+  int mat_channels(cv::Mat const &m) { return m.channels(); }
+
+  QImage mat_view(cv::Mat const &m)
+  {
+    if((m.type() != CV_8UC1 && m.type() != CV_8UC3) || m.step % 4 != 0
+       || reinterpret_cast<std::uintptr_t>(m.data) % 4 != 0)
+    {
+      return to_qimage(m);
+    }
+    return QImage(m.data, m.cols, m.rows, static_cast<qsizetype>(m.step),
+                  m.type() == CV_8UC1 ? QImage::Format_Grayscale8 : QImage::Format_BGR888);
+  }
+
+  QImage mat_to_image(cv::Mat const &m) { return to_qimage(m); }
+  cv::Mat image_to_mat(QImage const &img) { return to_mat(img); }
+  bool mat_save(cv::Mat const &m, QString const &path) { return mat_view(m).save(path); }
+
+  QString mat_pixel(cv::Mat const &m, int x, int y)
+  {
+    if(x < 0 || y < 0 || x >= m.cols || y >= m.rows)
+    {
+      throw std::runtime_error{ "cvlab: pixel outside the image" };
+    }
+    return mat_view(m).pixelColor(x, y).name();
+  }
+
+  // ---- QImage ops (the step 1-3 API): convert in, convert out -----------------------
+
+  QImage gray(QImage const &img) { return to_qimage(mat_gray(to_mat(img))); }
+  QImage blur(QImage const &img, int k) { return to_qimage(mat_blur(to_mat(img), k)); }
   QImage canny(QImage const &img, double lo, double hi)
   {
-    cv::Mat out;
-    cv::Canny(to_mat(img), out, lo, hi);
-    return to_qimage(out);
+    return to_qimage(mat_canny(to_mat(img), lo, hi));
   }
-
-  QImage threshold(QImage const &img, double t)
-  {
-    cv::Mat out;
-    cv::threshold(to_mat(img), out, t, 255, cv::THRESH_BINARY);
-    return to_qimage(out);
-  }
+  QImage threshold(QImage const &img, double t) { return to_qimage(mat_threshold(to_mat(img), t)); }
 
   QString version() { return QString::fromLatin1(CV_VERSION); }
 
