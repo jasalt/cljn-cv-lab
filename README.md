@@ -3,13 +3,18 @@
 An OpenCV desktop demo in ClojureNative (jank) with
 [cljn-qt](https://github.com/jasalt/cljn-qt). See [plan.md](plan.md).
 
-Status: plan steps 0–5. A window shows the test pattern, a camera or a video
+Status: plan steps 0–6 (all done; the camera path is untested, see Notes). A window shows the test pattern, a camera or a video
 file. A worker thread (`cljn-qt.task/worker`) grabs each frame and runs it
 through the pipeline; the GUI thread only shows the newest frame, so a slow
 pipeline lowers the frame rate without freezing the window. The pipeline is an
 atom of step maps, shown in a side panel (sliders, toggles, add/remove) that is
 a view of that atom. The Snapshot button saves the frame on screen as a PNG in
 `snapshots/`.
+
+![window](docs/img/window.png)
+
+(Offscreen render from `panel-test`: test pattern through gray → blur → canny,
+with the pipeline panel on the right.)
 
 ## Layout
 
@@ -19,7 +24,10 @@ a view of that atom. The Snapshot button saves the frame on screen as a PNG in
                                ├─ src/cvlab/vision.jank         # sources + ops on Mat handles, ex-info errors
                                ├─ src/cvlab/pipeline.jank       # pipeline atom, defmulti steps, run-pipeline
                                ├─ src/cvlab/panel.jank          # side panel: view of the pipeline atom
+                               ├─ src/cvlab/canvas.jank         # paint widget: :image :text :polyline
                                ├─ src/cvlab/main.jank           # window, worker, snapshot
+                               ├─ native/cvlab/mat_handle.hpp   # convert<cv::Mat> resource handle
+                               ├─ bench/cvlab/bench.jank        # ./run-bench: Mat vs QImage handles
                                ├─ test/cvlab/*_test.jank        # offscreen, no camera needed
                                └─ scripts/env.sh                # flags; builds libcvlab.so
 ```
@@ -60,6 +68,8 @@ the loop releases the input. Release any intermediates yourself, as above:
 frames are about 1 MB each and the finalizer runs too late at 30 fps.
 
 ## Overlays and face detection
+
+![face overlay](docs/img/faces.png)
 
 The view is `cvlab.canvas`, a paint widget with `:image` and `:text` next to
 `:polyline` (see `docs/paint-image.md`). One command list draws the frame and
@@ -103,3 +113,12 @@ handles leak in any variant. Not compared with Python/PySide yet.
   it loaded `cljn_qt/resource.o`.
 - No camera in the sandbox. Tests cover the camera path only as the
   "camera not available" error.
+- `target/main` (from `./run main`) is the AOT binary. It links `libcvlab.so`
+  from the same directory, so run it through `./run` (which sets
+  `LD_LIBRARY_PATH`) or set that yourself. It stays up until the window is
+  closed; offscreen it runs until killed.
+- Not measured: startup time to first frame, or a comparison with an
+  equivalent Python/PySide script (plan open question 3). `./run-bench` covers
+  per-frame cost only.
+- `./run-tests` takes about 3 minutes from a clean cache and runs six
+  tests: spike, pipeline, panel, window, canvas, detect. The benchmark is separate.
