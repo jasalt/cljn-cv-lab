@@ -1,0 +1,10 @@
+(ns cvlab.dev-main
+  "./dev: cvlab.main in JIT mode with an nREPL server (port in .nrepl-port)."
+  (:require [cljn-qt.core :as qt]
+            [cvlab.main :as main]
+            [jank.nrepl.server.core :as nrepl]))
+
+(reset! qt/nrepl-start nrepl/background-main)
+
+(defn -main [& args]
+  (apply main/-main args))

@@ -1,0 +1,179 @@
+(ns cvlab.main
+  "Step 1 window: a QTimer on the GUI thread grabs a frame, runs `process`,
+   and shows the result in a QLabel (plan.md §4.4 option B).
+
+   From the REPL (./dev):
+     (in-ns 'cvlab.main)
+     (defn process [img] (cv/canny img 50 150))   ; next frame uses it
+     (set-source! {:kind :camera :index 0})
+     @state"
+  (:require [cljn-qt.core :as qt]
+            [cljn-qt.native :as n]
+            [cljn-qt.resource :as r]
+            [cvlab.cv :as cv])
+  (:include "cljn_qt/native.hpp" "cljn_qt/resource.hpp" "QLabel" "QPixmap"))
+
+(cpp/raw "namespace cvlab_ui {
+// The label scales the frame itself, so its size hint must not follow
+// the pixmap (that would grow the window on every frame).
+inline void setup_view(QLabel *l) {
+  l->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
+  l->setMinimumSize(320, 240);
+  l->setAlignment(Qt::AlignCenter);
+  l->setStyleSheet(QStringLiteral(\"background: #202020; color: #c0c0c0;\"));
+}
+inline void show_frame(QLabel *l, QImage const &img) {
+  l->setPixmap(QPixmap::fromImage(img.scaled(l->size(), Qt::KeepAspectRatio, Qt::FastTransformation)));
+}
+inline void clear_frame(QLabel *l, QString const &text) { l->clear(); l->setText(text); }
+}")
+
+(def tick-ms 33)
+
+(def default-source {:kind :pattern :width 640 :height 480})
+
+(defonce state
+  ;; :source  open source id or nil   :spec  what it was opened from
+  ;; :frames  frames shown            :fps   measured, updated twice a second
+  ;; :error   last error message or nil
+  (atom {:source nil :spec nil :frames 0 :fps 0.0 :error nil}))
+
+;; Widget ids, set by ui.
+(defonce view (atom nil))
+(defonce status (atom nil))
+(defonce timer (atom nil))
+
+(defn process
+  "Frame in, frame out; called for every frame on the GUI thread. Redefine
+   from the REPL. Return the input or a new handle (the input is then
+   released)."
+  [img]
+  img)
+
+(defn- status-text [{:keys [spec fps frames error source]}]
+  (str (case (:kind spec)
+         :pattern "test pattern"
+         :camera (str "camera " (:index spec 0))
+         :file (str "file " (:path spec))
+         "no source")
+       (when source (str " · " (format "{:.1f}" (double fps)) " fps · " frames " frames"))
+       (when error (str " · error: " error))))
+
+(defn- show-status! []
+  (when @status (qt/set! @status :text (status-text @state))))
+
+;; ---- sources -----------------------------------------------------------------
+
+(defn close-source! []
+  (when-let [id (:source @state)] (cv/close! id))
+  (swap! state assoc :source nil))
+
+(defn set-source!
+  "Close the current source and open spec (see cvlab.cv/open!). On failure
+   the error is shown and no source is open. Returns the new id or nil.
+   Runs on the GUI thread, so it never interleaves with a tick! (safe from
+   the REPL)."
+  [spec]
+  (qt/gui
+   (fn []
+     (close-source!)
+     (try
+       (let [id (cv/open! spec)]
+         (swap! state assoc :source id :spec spec :error nil)
+         id)
+       (catch cpp/jank.runtime.object_ref e
+         (swap! state assoc :spec spec :error (or (ex-message e) (pr-str e)))
+         (when @view (n/with [l QLabel @view] (cpp/cvlab_ui.clear_frame l (str "No source: " (:error @state)))))
+         (show-status!)
+         nil)))))
+
+;; ---- frame loop ----------------------------------------------------------------
+
+(defn- now-seconds []
+  (let [since-epoch (cpp/.time_since_epoch (cpp/std.chrono.steady_clock.now))]
+    (cpp/.count (cpp/cast (std.chrono.duration double) since-epoch))))
+
+(defonce ^:private fps-window (atom {:t 0.0 :n 0}))
+
+(defn- count-frame! []
+  (let [t (now-seconds)
+        {t0 :t n :n} (swap! fps-window update :n inc)
+        dt (- t t0)]
+    (swap! state update :frames inc)
+    (when (>= dt 0.5)
+      (when (pos? t0) (swap! state assoc :fps (/ n dt)))
+      (reset! fps-window {:t t :n 0}))))
+
+(defn tick!
+  "Grab, process and show one frame. Errors stay on screen; a source that
+   fails to grab is closed, a failing `process` is retried next frame
+   (fix it from the REPL)."
+  []
+  (when-let [src (:source @state)]
+    (let [frame (try (cv/grab src)
+                     (catch cpp/jank.runtime.object_ref e
+                       (swap! state assoc :error (ex-message e))
+                       (close-source!)
+                       nil))]
+      (when frame
+        (try
+          (let [out (process frame)]
+            (when-not (identical? out frame) (r/release! frame))
+            (n/with [l QLabel @view] (cpp/cvlab_ui.show_frame l out))
+            (r/release! out)
+            (swap! state assoc :error nil)
+            (count-frame!))
+          (catch cpp/jank.runtime.object_ref e
+            (when-not (r/released? frame) (r/release! frame))
+            (swap! state assoc :error (str "process: " (or (ex-message e) (pr-str e)))))))))
+  (show-status!))
+
+;; ---- window ---------------------------------------------------------------------
+
+(defn- source-items [extra]
+  (into [{:text "Test pattern" :value default-source}
+         {:text "Camera 0" :value {:kind :camera :index 0}}]
+        (map (fn [spec] {:text (str "File: " (:path spec)) :value spec}))
+        extra))
+
+(defn ui
+  "Build and show the window, opening `spec`. Returns the window id."
+  ([] (ui default-source))
+  ([spec]
+   (let [files (filter #(= :file (:kind %)) [spec])
+         win (qt/make :QWidget {:window-title "cljn-cv-lab" :layout :vbox :object-name "window"})
+         bar (qt/make :QWidget {:layout [:hbox {:margins 0}]} win)
+         _ (qt/make :QLabel {:text "Source:"} bar)
+         combo (qt/make :QComboBox {:object-name "source" :items (source-items files)} bar)
+         _ (qt/make :QWidget {:stretch 1} bar)
+         v (qt/make :QLabel {:object-name "view" :stretch 1} win)
+         s (qt/make :QLabel {:object-name "status"} win)
+         t (qt/make :QTimer {:interval tick-ms :object-name "ticker"} win)]
+     (n/with [l QLabel v] (cpp/cvlab_ui.setup_view l))
+     (reset! view v) (reset! status s) (reset! timer t)
+     (qt/select-value! combo spec)
+     ;; Vars, so REPL redefinitions apply to the running window.
+     (qt/on! combo :current-index-changed (fn [_] (#'set-source! (qt/current-data combo))))
+     (qt/on! t :timeout #(#'tick!))
+     (set-source! spec)
+     (qt/set! win :size {:width 800 :height 640})
+     (qt/invoke! t :start)
+     (qt/show! win)
+     win)))
+
+(defn parse-args
+  "--pattern | --camera N | --file PATH  ->  source spec."
+  [args]
+  (loop [[a b & more :as args] args spec default-source]
+    (cond
+      (empty? args) spec
+      (= a "--pattern") (recur (rest args) default-source)
+      (= a "--camera") (recur more {:kind :camera :index (parse-long (str b))})
+      (= a "--file") (recur more {:kind :file :path b})
+      :else (throw (ex-info (str "usage: [--pattern | --camera N | --file PATH], got " a) {:arg a})))))
+
+(defn -main [& args]
+  (let [spec (parse-args args)]
+    (try
+      (qt/run! #(ui spec) {:nrepl? true})
+      (finally (close-source!)))))

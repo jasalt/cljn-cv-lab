@@ -1,0 +1,113 @@
+(ns cvlab.window-test
+  "Step 1, offscreen: the window shows test-pattern frames through the
+   QTimer, `process` can be redefined while running, the source combo
+   switches to a video file and to a missing camera (error shown, no crash),
+   and errors in `process` are reported and recovered from."
+  (:require [cljn-qt.core :as qt]
+            [cljn-qt.resource :as r]
+            [cljn-qt.test :as t]
+            [cvlab.cv :as cv]
+            [cvlab.main :as main])
+  (:include "cljn_qt/native.hpp" "QLabel" "QPixmap"))
+
+(cpp/raw "namespace cvlab_window_test {
+inline bool has_pixmap(long long id) {
+  auto *l = qobject_cast<QLabel *>(jqt::object(id));
+  return l && !l->pixmap().isNull();
+}
+// Colour at the centre of the label's pixmap, as #rrggbb.
+inline QString centre(long long id) {
+  auto img = qobject_cast<QLabel *>(jqt::object(id))->pixmap().toImage();
+  return img.pixelColor(img.width() / 2, img.height() / 2).name();
+}
+inline bool grayscale(long long id) {
+  auto img = qobject_cast<QLabel *>(jqt::object(id))->pixmap().toImage();
+  for(int y = 0; y < img.height(); y += 7)
+    for(int x = 0; x < img.width(); x += 7) {
+      auto c = img.pixelColor(x, y);
+      if(c.red() != c.green() || c.green() != c.blue()) return false;
+    }
+  return true;
+}
+inline bool save(long long id, QString const &path) { return jqt::widget(id)->grab().save(path); }
+}")
+
+(defonce failures (atom []))
+(defn- check [label ok] (when-not ok (swap! failures conj label)) ok)
+
+(defn- steps
+  "Run fs on the GUI thread, ms apart, then stop Qt."
+  [ms & fs]
+  (if (empty? fs)
+    (qt/stop!)
+    (qt/later! ms (fn []
+                    (try ((first fs))
+                         (catch cpp/jank.runtime.object_ref ex
+                           (swap! failures conj (str "step threw: " (or (ex-message ex) (pr-str ex)))))
+                         (catch cpp/std.exception ex
+                           (swap! failures conj (str "step threw: " (cpp/.what ex))))
+                         (catch cpp/jank.error_ref _
+                           (swap! failures conj "step threw a runtime error")))
+                    (apply steps ms (rest fs))))))
+
+(def video "target/window-test.avi")
+
+(defn -main [& _]
+  (check "write test video" (cv/write-test-video! video {:width 320 :height 240 :frames 10 :fps 30}))
+  (check "parse args" (= [{:kind :pattern :width 640 :height 480}
+                          {:kind :camera :index 2}
+                          {:kind :file :path "a.avi"}]
+                         [(main/parse-args []) (main/parse-args ["--camera" "2"]) (main/parse-args ["--file" "a.avi"])]))
+  (let [frames0 (atom 0) live0 (atom 0)]
+    (qt/run!
+      (fn []
+        (let [win (main/ui)
+              view (t/find! win "view")
+              combo (t/find! win "source")
+              status (t/find! win "status")]
+          (steps 400
+            #(do (check "frames flowing" (pos? (:frames @main/state)))
+                 (check "pixmap shown" (cpp/cvlab_window_test.has_pixmap view))
+                 (check "status shows fps" (re-find #"test pattern · [0-9.]+ fps" (qt/get status :text)))
+                 (check "colour frames" (not (cpp/cvlab_window_test.grayscale view)))
+                 (reset! live0 (r/live-count))
+                 (cpp/cvlab_window_test.save win (str "target/window-pattern.png")))
+            ;; Redefine process while running, as from the REPL.
+            #(intern 'cvlab.main 'process (fn [img] (cv/gray img)))
+            #(do (check "redefined process applies" (cpp/cvlab_window_test.grayscale view))
+                 ;; Intermediates must be released too.
+                 (intern 'cvlab.main 'process (fn [img] (let [b (cv/blur img 5)]
+                                                          (try (cv/canny b 50 150)
+                                                               (finally (r/release! b)))))))
+            #(do (check "edge pipeline" (cpp/cvlab_window_test.grayscale view))
+                 (cpp/cvlab_window_test.save win (str "target/window-canny.png"))
+                 ;; Frames are released, not left to the finalizer.
+                 (check (str "no frame leak: " @live0 " -> " (r/live-count))
+                        (<= (r/live-count) (+ @live0 2)))
+                 (intern 'cvlab.main 'process (fn [_] (throw (ex-info "boom" {})))))
+            #(do (check "process error shown" (re-find #"error: process: boom" (qt/get status :text)))
+                 (reset! frames0 (:frames @main/state))
+                 (intern 'cvlab.main 'process (fn [img] img)))
+            #(do (check "recovers after fix" (> (:frames @main/state) @frames0))
+                 (check "error cleared" (nil? (:error @main/state)))
+                 (main/set-source! {:kind :file :path video}))
+            #(do (check "file source" (re-find #"^file target/window-test.avi · " (qt/get status :text)))
+                 (check "one source open" (= 1 (cv/open-count)))
+                 (reset! frames0 (:frames @main/state)))
+            #(do (check "file loops" (> (:frames @main/state) (+ @frames0 5)))
+                 ;; The user picks "Camera 7"-style missing device via the combo's index 1 (camera 0;
+                 ;; absent in CI). If a camera exists, it simply runs.
+                 (t/choose! combo 1))
+            #(do (check "camera choice handled"
+                        (or (some? (:source @main/state))
+                            (re-find #"error: cvlab: camera 0 not available" (qt/get status :text))))
+                 (check "sources not leaked" (<= (cv/open-count) 1))
+                 (t/choose! combo 0))
+            #(check "back to pattern" (and (:source @main/state)
+                                           (re-find #"^test pattern" (qt/get status :text))))))))
+    (main/close-source!)
+    (check "source closed on exit" (= 0 (cv/open-count))))
+  (if (empty? @failures)
+    (println "window frames, live process, sources and errors passed")
+    (do (println "window test FAILED:" (pr-str @failures))
+        (throw (ex-info "window test failed" {:failures @failures})))))

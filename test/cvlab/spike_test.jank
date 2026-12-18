@@ -1,0 +1,52 @@
+(ns cvlab.spike-test
+  "Step 0: OpenCV headers stay in libcvlab.so, frames cross as QImage handles,
+   ops run, images save, native errors become ex-info."
+  (:require [cljn-qt.resource :as r]
+            [cvlab.cv :as cv]))
+
+(defonce failures (atom []))
+(defn- check [label ok] (when-not ok (swap! failures conj label)) ok)
+
+(defn- thrown-data [f]
+  (try (f) nil
+       (catch cpp/jank.runtime.object_ref e (or (ex-data e) {:not-ex-info (pr-str e)}))
+       (catch cpp/std.exception e {:leaked (str (cpp/.what e))})))
+
+(defn -main [& _]
+  (println "opencv" (cv/version))
+  (check "version" (re-find #"^4\." (cv/version)))
+  (let [src (cv/open! {:kind :pattern :width 320 :height 240})
+        f0 (cv/grab src)
+        f1 (cv/grab src)]
+    (check "frame size" (= {:width 320 :height 240} (r/image-size f0)))
+    (check "pattern animates" (not= (r/pixel f0 161 15) (r/pixel f1 161 15)))
+    (let [g (cv/gray f0)
+          b (cv/blur g 6)
+          e (cv/canny b 50 150)]
+      (check "gray size" (= {:width 320 :height 240} (r/image-size g)))
+      (check "gray pixel is gray" (let [p (r/pixel g 100 100)] (= (subs p 1 3) (subs p 3 5) (subs p 5 7))))
+      (check "canny finds edges" (some #(= "#ffffff" (r/pixel e % 40)) (range 320)))
+      (check "canny is binary" (every? #{"#ffffff" "#000000"} (map #(r/pixel e % 100) (range 0 320 7))))
+      (check "color blur" (= {:width 320 :height 240} (r/image-size (cv/blur f0 5))))
+      (check "save" (r/save-image! e "target/spike-canny.png"))
+      (r/save-image! f0 "target/spike-frame.png")
+      (doseq [x [g b e]] (r/release! x)))
+    (r/release! f0) (r/release! f1)
+    (cv/close! src))
+  (check "sources closed" (= 0 (cv/open-count)))
+  ;; Errors.
+  (check "unknown source -> ex-info" (= :cv (:phase (thrown-data #(cv/grab 999)))))
+  (check "missing camera -> ex-info" (= :cv (:phase (thrown-data #(cv/open! {:kind :camera :index 77})))))
+  (check "missing file -> ex-info" (= :cv (:phase (thrown-data #(cv/open! {:kind :file :path "target/nope.avi"})))))
+  (check "unknown kind -> ex-info" (:spec (thrown-data #(cv/open! {:kind :nope}))))
+  ;; Video file round trip through OpenCV's own MJPEG writer/reader.
+  (let [path "target/spike-test.avi"]
+    (check "write video" (cv/write-test-video! path {:width 160 :height 120 :frames 5 :fps 10}))
+    (let [src (cv/open! {:kind :file :path path})
+          sizes (mapv (fn [_] (let [f (cv/grab src)] (r/image-size f))) (range 7))]
+      (check "file frames (loops past end)" (every? #{{:width 160 :height 120}} sizes))
+      (cv/close! src)))
+  (if (empty? @failures)
+    (println "spike opencv ops, sources and errors passed")
+    (do (println "spike test FAILED:" (pr-str @failures))
+        (throw (ex-info "spike test failed" {:failures @failures})))))

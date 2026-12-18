@@ -5,3 +5,12 @@
 .beads-credential-key
 .beads/proxieddb/
 *.gate.lock*
+
+# Build / dev
+target/
+.nrepl-port
+.devenv/
+.devenv.flake.nix
+.direnv/
+devenv.local.nix
+nohup.out

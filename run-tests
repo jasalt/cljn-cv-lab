@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# AOT-build and run each test offscreen; require its success line, since
+# ClojureNative binaries can exit 0 after an uncaught exception.
+# CVLAB_TEST_TIMEOUT (default 300 s) per test so a hang fails the suite.
+set -uo pipefail
+cd "$(dirname "$0")"
+export QT_QPA_PLATFORM=${QT_QPA_PLATFORM:-offscreen}
+check() {
+  local out
+  out=$(./run "$1" --build-only 2>&1) || { printf '%s\n' "$out"; echo "run-tests: $1 failed to build" >&2; exit 1; }
+  out=$(timeout "${CVLAB_TEST_TIMEOUT:-300}" ./run "$1" 2>&1)
+  case $? in
+    0) ;;
+    124) printf '%s\n' "$out"; echo "run-tests: $1 timed out" >&2; exit 1 ;;
+    *) printf '%s\n' "$out"; echo "run-tests: $1 exited non-zero" >&2; exit 1 ;;
+  esac
+  printf '%s\n' "$out"
+  grep -qE "$2" <<<"$out" || { echo "run-tests: $1 did not report success" >&2; exit 1; }
+}
+check spike-test '^spike opencv ops, sources and errors passed$'
+check window-test '^window frames, live process, sources and errors passed$'

@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# JIT mode with nREPL (port in .nrepl-port): ./dev [args...] runs cvlab.dev-main.
+# Args are passed to cvlab.main/-main, e.g. ./dev --camera 0, ./dev --file clip.avi
+set -euo pipefail
+cd "$(dirname "$0")"
+source scripts/env.sh
+exec "$JANK" "${jank_flags[@]}" --module-path "$module_path" run-main cvlab.dev-main "$@"
