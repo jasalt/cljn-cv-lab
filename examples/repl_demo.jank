@@ -1,0 +1,44 @@
+;; REPL-driven computer vision: evaluate these forms one at a time against a
+;; running `./dev` (port in .nrepl-port). Each change shows up on the next
+;; frame, and the side panel follows because it is a view of the atom.
+
+(in-ns 'cvlab.main)
+(require '[cvlab.pipeline :as p] '[cvlab.cv :as cv] '[cljn-qt.resource :as r])
+
+;; 1. The pipeline is data.
+@p/pipeline
+;; => [{:id 0, :op :gray} {:id 1, :op :blur, :k 5} {:id 2, :op :canny, :lo 50, :hi 150}]
+
+;; 2. Change a parameter, toggle a step, add a step.
+(swap! p/pipeline assoc-in [1 :k] 15)
+(p/toggle-step! 2)
+(p/toggle-step! 2)
+(p/add-step! :threshold)
+(swap! p/pipeline conj {:op :threshold :t 90})
+
+;; 3. Redefine what a step does while frames are flowing. (set-step! rather
+;; than defmethod: a defmethod form sent over nREPL fails, see pipeline.jank.)
+(p/set-step! :gray
+  (fn [img _]
+    (let [g (cv/gray img)]
+      (try (cv/threshold g 60) (finally (r/release! g))))))
+
+;; 4. Define a new op and give it panel controls.
+(p/set-step! :invert
+  (fn [img _]
+    (let [g (cv/gray img)]
+      (try (cv/threshold g 0) (finally (r/release! g))))))
+(alter-var-root #'p/specs assoc :invert {:label "invert-ish"})
+(p/add-step! :invert)
+
+;; 5. Switch the source: a file, the camera, back to the pattern.
+(set-source! {:kind :file :path "target/window-test.avi"})
+(set-source! {:kind :camera :index 0})
+(set-source! default-source)
+
+;; 6. Bypass the pipeline entirely.
+(defn process [img] (cv/canny img 30 90))
+(defn process [img] (p/run-pipeline img @p/pipeline))   ; and back
+
+;; 7. Health: no frame handles pile up, and the loop keeps its frame rate.
+[(r/live-count) (cv/open-count) (:fps @state) (:error @state)]

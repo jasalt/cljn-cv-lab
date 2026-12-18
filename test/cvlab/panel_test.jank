@@ -1,0 +1,104 @@
+(ns cvlab.panel-test
+  "Step 2 (UI half), offscreen: the side panel is a view of the pipeline atom.
+   Sliders, checkboxes and buttons change the atom, and atom changes from the
+   REPL show up in the controls and in the frames on screen."
+  (:require [cljn-qt.core :as qt]
+            [cljn-qt.test :as t]
+            [cljn-qt.ui :as ui]
+            [cvlab.main :as main]
+            [cvlab.panel :as panel]
+            [cvlab.pipeline :as p])
+  (:include "cljn_qt/native.hpp" "QLabel" "QPixmap"))
+
+(cpp/raw "namespace cvlab_panel_test {
+inline QString centre(long long id) {
+  auto img = qobject_cast<QLabel *>(jqt::object(id))->pixmap().toImage();
+  return img.pixelColor(img.width() / 2, img.height() / 2).name();
+}
+// Share of pixels that are pure white or black, in the label's pixmap.
+inline double binary_share(long long id) {
+  auto img = qobject_cast<QLabel *>(jqt::object(id))->pixmap().toImage();
+  long n = 0, b = 0;
+  for(int y = 0; y < img.height(); y += 3)
+    for(int x = 0; x < img.width(); x += 3) {
+      auto c = img.pixelColor(x, y).name();
+      ++n; if(c == \"#ffffff\" || c == \"#000000\") ++b;
+    }
+  return n ? double(b) / n : 0.0;
+}
+inline bool save(long long id, QString const &path) { return jqt::widget(id)->grab().save(path); }
+}")
+
+(defonce failures (atom []))
+(defn- check [label ok] (when-not ok (swap! failures conj label)) ok)
+
+(defn- steps [ms & fs]
+  (if (empty? fs)
+    (qt/stop!)
+    (qt/later! ms (fn []
+                    (try ((first fs))
+                         (catch cpp/jank.runtime.object_ref ex
+                           (swap! failures conj (str "step threw: " (or (ex-message ex) (pr-str ex)))))
+                         (catch cpp/std.exception ex
+                           (swap! failures conj (str "step threw: " (cpp/.what ex)))))
+                    (apply steps ms (rest fs))))))
+
+(defn- ctl [win name] (t/find! win name))
+
+(defn -main [& _]
+  (reset! p/pipeline [{:id 0 :op :gray} {:id 1 :op :blur :k 5} {:id 2 :op :canny :lo 50 :hi 150}])
+  (qt/run!
+    (fn []
+      (let [win (main/ui)
+            view (ctl win "view")
+            seen-renders (atom 0)]
+        (steps 400
+          #(do (check "controls for each step"
+                      (every? (fn [n] (qt/alive? (ctl win n)))
+                              ["step-0-on" "step-1-on" "step-1-k" "step-2-on" "step-2-lo" "step-2-hi" "add-op" "add"]))
+               (check "slider shows the value" (= 5 (qt/get (ctl win "step-1-k") :value)))
+               (check "value label" (= "150" (qt/get (ctl win "step-2-hi-value") :text)))
+               (check "edge frames on screen" (> (cpp/cvlab_panel_test.binary_share view) 0.99))
+               (cpp/cvlab_panel_test.save win "target/panel-default.png"))
+          ;; Slider -> atom
+          #(do (t/drag! (ctl win "step-1-k") 11)
+               (t/drag! (ctl win "step-2-lo") 20))
+          #(do (check "slider writes the atom" (= [11 20] [(:k (get @p/pipeline 1)) (:lo (get @p/pipeline 2))]))
+               (check "value label follows" (= "11" (qt/get (ctl win "step-1-k-value") :text)))
+               ;; Checkbox -> atom, and the frame changes
+               (t/click! (ctl win "step-2-on")))
+          #(do (check "checkbox disables the step" (false? (p/on? (get @p/pipeline 2))))
+               (check "disabled step's sliders greyed" (false? (qt/get (ctl win "step-2-lo") :enabled)))
+               (check "frame is gray, not edges" (< (cpp/cvlab_panel_test.binary_share view) 0.5))
+               (cpp/cvlab_panel_test.save win "target/panel-no-canny.png")
+               (t/click! (ctl win "step-2-on")))
+          #(do (check "re-enabled" (true? (p/on? (get @p/pipeline 2))))
+               (check "edges back" (> (cpp/cvlab_panel_test.binary_share view) 0.99))
+               ;; Add a step through the combo and button
+               (t/choose-value! (ctl win "add-op") :threshold)
+               (t/click! (ctl win "add")))
+          #(do (check "add appends" (= [:gray :blur :canny :threshold] (mapv :op @p/pipeline)))
+               (check "new step has controls" (qt/alive? (ctl win (str "step-" (:id (last @p/pipeline)) "-t"))))
+               (check "new step has default" (= 128 (:t (last @p/pipeline))))
+               ;; Remove
+               (t/click! (ctl win (str "step-" (:id (last @p/pipeline)) "-remove"))))
+          #(do (check "remove drops the step" (= [:gray :blur :canny] (mapv :op @p/pipeline)))
+               (check "its controls are gone"
+                      (nil? (try (ctl win (str "step-" 101 "-t")) (catch cpp/jank.runtime.object_ref _ nil))))
+               ;; REPL -> panel: change the atom behind the panel's back
+               (swap! p/pipeline assoc-in [1 :k] 3))
+          #(do (check "atom change moves the slider" (= 3 (qt/get (ctl win "step-1-k") :value)))
+               (check "and its label" (= "3" (qt/get (ctl win "step-1-k-value") :text)))
+               (swap! p/pipeline conj {:op :threshold :t 100}))
+          #(do (check "REPL-added step appears (positional key)"
+                      (qt/alive? (ctl win "step-at-3-t")))
+               (reset! p/pipeline [])
+               nil)
+          #(do (check "empty pipeline shows the raw frame" (< (cpp/cvlab_panel_test.binary_share view) 0.5))
+               (check "no step controls left"
+                      (nil? (try (ctl win "step-0-on") (catch cpp/jank.runtime.object_ref _ nil)))))))))
+  (main/close-source!)
+  (if (empty? @failures)
+    (println "panel controls and pipeline atom stay in sync")
+    (do (println "panel test FAILED:" (pr-str @failures))
+        (throw (ex-info "panel test failed" {:failures @failures})))))

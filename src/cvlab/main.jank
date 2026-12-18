@@ -1,16 +1,21 @@
 (ns cvlab.main
-  "Step 1 window: a QTimer on the GUI thread grabs a frame, runs `process`,
-   and shows the result in a QLabel (plan.md §4.4 option B).
+  "Window: a QTimer on the GUI thread grabs a frame, runs `process`, and shows
+   the result in a QLabel (plan.md §4.4 option B). The side panel edits the
+   pipeline atom that `process` runs.
 
    From the REPL (./dev):
-     (in-ns 'cvlab.main)
-     (defn process [img] (cv/canny img 50 150))   ; next frame uses it
+     (require '[cvlab.pipeline :as p])
+     (swap! p/pipeline conj {:op :threshold :t 128})   ; next frame, panel too
+     (defmethod p/step :gray [img _] ...)             ; redefine a step
+     (defn process [img] (cv/canny img 50 150))       ; or bypass the pipeline
      (set-source! {:kind :camera :index 0})
      @state"
   (:require [cljn-qt.core :as qt]
             [cljn-qt.native :as n]
             [cljn-qt.resource :as r]
-            [cvlab.cv :as cv])
+            [cvlab.cv :as cv]
+            [cvlab.panel :as panel]
+            [cvlab.pipeline :as p])
   (:include "cljn_qt/native.hpp" "cljn_qt/resource.hpp" "QLabel" "QPixmap"))
 
 (cpp/raw "namespace cvlab_ui {
@@ -44,11 +49,11 @@ inline void clear_frame(QLabel *l, QString const &text) { l->clear(); l->setText
 (defonce timer (atom nil))
 
 (defn process
-  "Frame in, frame out; called for every frame on the GUI thread. Redefine
-   from the REPL. Return the input or a new handle (the input is then
-   released)."
+  "Frame in, frame out; called for every frame on the GUI thread. Runs the
+   pipeline atom by default; redefine from the REPL to bypass it. Return the
+   input or a new handle (the input is then released)."
   [img]
-  img)
+  (p/run-pipeline img @p/pipeline))
 
 (defn- status-text [{:keys [spec fps frames error source]}]
   (str (case (:kind spec)
@@ -141,22 +146,26 @@ inline void clear_frame(QLabel *l, QString const &text) { l->clear(); l->setText
   ([] (ui default-source))
   ([spec]
    (let [files (filter #(= :file (:kind %)) [spec])
-         win (qt/make :QWidget {:window-title "cljn-cv-lab" :layout :vbox :object-name "window"})
-         bar (qt/make :QWidget {:layout [:hbox {:margins 0}]} win)
+         win (qt/make :QWidget {:window-title "cljn-cv-lab" :layout :hbox :object-name "window"})
+         left (qt/make :QWidget {:layout [:vbox {:margins 0}] :stretch 1} win)
+         side (qt/make :QWidget {:layout [:vbox {:margins 0}] :minimum-width 250 :maximum-width 250
+                                 :object-name "side"} win)
+         bar (qt/make :QWidget {:layout [:hbox {:margins 0}]} left)
          _ (qt/make :QLabel {:text "Source:"} bar)
          combo (qt/make :QComboBox {:object-name "source" :items (source-items files)} bar)
          _ (qt/make :QWidget {:stretch 1} bar)
-         v (qt/make :QLabel {:object-name "view" :stretch 1} win)
-         s (qt/make :QLabel {:object-name "status"} win)
+         v (qt/make :QLabel {:object-name "view" :stretch 1} left)
+         s (qt/make :QLabel {:object-name "status"} left)
          t (qt/make :QTimer {:interval tick-ms :object-name "ticker"} win)]
      (n/with [l QLabel v] (cpp/cvlab_ui.setup_view l))
      (reset! view v) (reset! status s) (reset! timer t)
      (qt/select-value! combo spec)
+     (panel/mount! side)
      ;; Vars, so REPL redefinitions apply to the running window.
      (qt/on! combo :current-index-changed (fn [_] (#'set-source! (qt/current-data combo))))
      (qt/on! t :timeout #(#'tick!))
      (set-source! spec)
-     (qt/set! win :size {:width 800 :height 640})
+     (qt/set! win :size {:width 1080 :height 640})
      (qt/invoke! t :start)
      (qt/show! win)
      win)))

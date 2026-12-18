@@ -63,6 +63,14 @@
   "Apply one step to a frame handle; return a new handle."
   (fn [_img s] (:op s)))
 
+(defn set-step!
+  "Install (f img step) as the implementation of op, like defmethod. Use this
+   from the REPL: a `defmethod` form sent over nREPL fails with
+   'clojure.core/defmethod* is private' (it works in loaded files)."
+  [op f]
+  (#'clojure.core/defmethod* step op f)
+  op)
+
 (defmethod step :gray [img _] (cv/gray img))
 (defmethod step :blur [img {:keys [k]}] (cv/blur img (or k 5)))
 (defmethod step :canny [img {:keys [lo hi]}] (cv/canny img (or lo 50) (or hi 150)))

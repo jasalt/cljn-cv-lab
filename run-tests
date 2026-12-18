@@ -19,4 +19,5 @@ check() {
 }
 check spike-test '^spike opencv ops, sources and errors passed$'
 check pipeline-test '^pipeline data, defmulti and release discipline passed$'
+check panel-test '^panel controls and pipeline atom stay in sync$'
 check window-test '^window frames, live process, sources and errors passed$'

@@ -7,7 +7,8 @@
             [cljn-qt.resource :as r]
             [cljn-qt.test :as t]
             [cvlab.cv :as cv]
-            [cvlab.main :as main])
+            [cvlab.main :as main]
+            [cvlab.pipeline :as p])
   (:include "cljn_qt/native.hpp" "QLabel" "QPixmap"))
 
 (cpp/raw "namespace cvlab_window_test {
@@ -58,6 +59,7 @@ inline bool save(long long id, QString const &path) { return jqt::widget(id)->gr
                           {:kind :camera :index 2}
                           {:kind :file :path "a.avi"}]
                          [(main/parse-args []) (main/parse-args ["--camera" "2"]) (main/parse-args ["--file" "a.avi"])]))
+  (reset! p/pipeline []) ; the default pipeline is covered by panel-test
   (let [frames0 (atom 0) live0 (atom 0)]
     (qt/run!
       (fn []
