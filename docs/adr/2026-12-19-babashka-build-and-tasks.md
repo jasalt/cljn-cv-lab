@@ -285,3 +285,8 @@ so these are not comparable clean-build timings. Warm `bb test qt`: 14.7s.
 The runner uses GNU `timeout` as before, after building the binary. An
 interrupted AOT build reproduced the documented Delta32 error; removing
 only the affected target's cache allowed a fresh build.
+
+Steps 2–3: `bb test core` excludes Qt flags, libraries and module paths.
+`bb check:boundary` checks core files and overlay source code, not prose
+in overlay documentation. It also runs before filtered tests. A temporary
+`cljn-qt.core` require failed both entry points at the expected file and line.

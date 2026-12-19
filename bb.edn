@@ -1,14 +1,15 @@
 {:paths ["bb"]
  :min-bb-version "1.12.0"
  :tasks
- {:requires ([babashka.fs :as fs] [cvlab.jank :as jank] [cvlab.tests :as tests])
+ {:requires ([babashka.fs :as fs] [cvlab.jank :as jank] [cvlab.tests :as tests] [cvlab.checks :as checks])
   native   (cvlab.native/build! :qt)
   build    (jank/build! (first *command-line-args*))
   run      {:override-builtin true :task (apply jank/run! *command-line-args*)}
   dev      (jank/dev! *command-line-args*)
   bench    (apply jank/run! "bench" *command-line-args*)
   fixtures (cvlab.fixtures/fetch!)
-  test     (tests/suite! *command-line-args*)
+  check:boundary (checks/boundary!)
+  test     (do (checks/boundary!) (tests/suite! *command-line-args*))
   test:bb  {:requires ([cvlab.env-test] [clojure.test :as t])
             :task (when-not (t/successful? (t/run-tests 'cvlab.env-test))
                     (System/exit 1))}

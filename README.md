@@ -60,6 +60,7 @@ devenv shell -- bb dev qt              # JIT + nREPL (.nrepl-port), test pattern
 devenv shell -- bb dev qt --camera 0   # or --file clip.avi (loops)
 devenv shell -- bb run qt.main         # AOT binary target/qt.main (no nREPL)
 devenv shell -- bb test                # all tests (or bb test core / bb test qt)
+bb check:boundary                      # toolkit isolation; runs first in bb test
 devenv shell -- bb test:bb             # build tooling tests
 devenv shell -- bb bench 100           # AOT benchmark
 ```
