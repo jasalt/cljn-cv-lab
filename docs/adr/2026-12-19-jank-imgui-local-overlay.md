@@ -1,7 +1,7 @@
 # ADR: jank-imgui additions as a project-local overlay shaped for upstream
 
 - Date: 2026-12-19
-- Status: Accepted, not implemented
+- Status: Accepted, implemented (units staged; none submitted upstream)
 - Parent: [gui-shells-and-shared-core](2026-12-19-gui-shells-and-shared-core.md)
 
 ## Context
@@ -282,4 +282,59 @@ or OpenCV).
 
 ## Implementation notes
 
-(Fill in while implementing.)
+Step 5, implemented with the pinned Dear ImGui `1.92.9 WIP`
+(`IMGUI_VERSION_NUM 19284`). `ImTextureID` is `ImU64`; `AddImage` takes an
+`ImTextureRef`, which `imgui.draw/image` builds from a GL texture id.
+
+Deviations from the sketches above, each found by compiling:
+
+- **`upstream.edn` has no `:into` lists.** `bb overlay:check` and
+  `overlay:branch` scan `src/imgui/staging/**` and derive the target by
+  dropping `staging/`. A unit instead lists `:replaces` (upstream vars it
+  redefines compatibly; others warn if upstream gains them). `cpp/raw` blocks
+  are tagged with a `;; unit: <unit>` comment line above them.
+- **`input-text` has an attrs arity.** `[label text]` is upstream's;
+  `[{:keys [label text on-change]}]` is new.
+- **`with-id` takes a number or string and wraps `(str id)`.** `with-disabled`
+  needs `begin-disabled` / `end-disabled`, which are staged as well.
+- **Staged `combo` calls `cpp/ImGui.Selectable` and `PushID`/`PopID`
+  directly.** `ui/selectable` and `ui/with-scope` resolve through the `ui`
+  alias, which does not exist once the form is pasted into `imgui.ui`, and
+  `overlay:branch` only strips the `ui/` prefix. Using the C++ calls compiles
+  both staged and pasted (checked by compiling `e01` on a pasted branch).
+- **`imgui.draw` passes colours as packed `long long`** and draws polylines
+  through `PathLineTo`/`PathStroke` per point, instead of a C++ shim that takes
+  a flat float vector. No pointer or vector crosses a ClojureNative function.
+  `with-clip-rect` expands to public `push-clip-rect`/`pop-clip-rect`, because
+  macros expand in the caller's module, which does not contain the `cpp/raw`
+  shim.
+- **`update-texture!` takes the integer address of the pixels**
+  (`update_texture_at`) instead of a pointer; ClojureNative cannot cast to
+  `void*` from jank code. The pointer-taking `update_texture` stays in the same
+  `cpp/raw` block for native glue. Application code that has a pointer (cvlab's
+  texture glue) can therefore call the C++ function from a single function body.
+  `unsigned` is not available as a `cpp/` type here; ids go through `int`.
+- **Headless frames need no backend.** The harness creates a bare context,
+  builds the font atlas with `GetTexDataAsRGBA32` and calls `NewFrame`/`Render`.
+  A simulated click needs three frames (move, press, release) and a
+  slider drag is a press at the left of the widget.
+
+Validation:
+
+- `bb overlay:test` runs the boundary check, `overlay:check`, 25 named checks
+  in `overlay-test` (return values equal upstream's, `:on-change` fires once,
+  scopes balance when the body throws, combo picks fire once, every draw
+  primitive adds vertices) and builds `e04`.
+- `bb run e04 --frames 20` under Xvfb exits cleanly. A framebuffer capture
+  found the 64x64 BGR checker texture in both of its colours (2048 pixels
+  each, correct channel order), the filled rectangle and the polyline.
+- Negative checks: a file `ext/jank-imgui/src/imgui/util.jank` (shadowing)
+  fails `overlay:check`; a `cvlab` reference fails `check:boundary` with the
+  correct `file:line`.
+- `bb overlay:branch` run on a throwaway clone of jank-imgui for every unit:
+  `draw` copies one file and extends `bb.edn`; `scopes`, `combo` and the
+  insertions of `on-change` paste into their sections and upstream's `e01`
+  still compiles on those branches. `input-text`/`input-text-multiline`
+  and `texture-wake` are printed for a manual paste (their section has no
+  insertion point, or they replace a var by calling it). The sibling
+  `../jank-imgui` checkout was not touched.
