@@ -1,0 +1,10 @@
+ex-info -> :object_ref -- thrown
+(+ 1 "x") -> :std.exception -- Can't add a int to const char *.
+(+ 1 x) -> :std.exception -- not a number: "x"
+cpp/cast -> :error_ref -- Objects of type 'persistent_string' do not support the 'number_like' behavior.
+(assoc 1 2 3) -> :std.exception -- Objects of type `small_integer` are not associatively writable.
+(nth [] 3) -> :std.exception -- The index `3` is out of bounds for this `persistent_vector`.
+(nil 1) -> :std.exception -- Invalid call to `nil` with `1` args provided.
+(:k 1 2 3) -> :std.exception -- Invalid call to `keyword` with `3` args provided.
+(5) -> :std.exception -- Invalid call to `small_integer` with `0` args provided.
+exit status: 0

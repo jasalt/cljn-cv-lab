@@ -1,0 +1,28 @@
+(ns repro
+  (:include "jank/error.hpp" "exception"))
+
+(defn- kind [f]
+  (try (f) :no-error
+       (catch cpp/jank.runtime.object_ref _ :object_ref)
+       (catch cpp/jank.error_ref _ :error_ref)
+       (catch cpp/std.exception _ :std.exception)))
+
+(defn- message [f]
+  (try (f) nil
+       (catch cpp/jank.runtime.object_ref e (ex-message e))
+       (catch cpp/jank.error_ref e (str (.-message (cpp/* e))))
+       (catch cpp/std.exception e (str (cpp/.what e)))))
+
+(defn -main [& _]
+  (let [missing (identity nil)
+        cases [["ex-info" #(throw (ex-info "thrown" {}))]
+               ["(+ 1 \"x\")" #(+ 1 "x")]
+               ["(+ 1 x)" #(+ 1 (identity "x"))]
+               ["cpp/cast" #(cpp/abs (cpp/cast cpp/int (identity "x")))]
+               ["(assoc 1 2 3)" #(assoc 1 2 3)]
+               ["(nth [] 3)" #(nth [] 3)]
+               ["(nil 1)" #(missing 1)]
+               ["(:k 1 2 3)" #(:k 1 2 3)]
+               ["(5)" #((identity 5))]]]
+    (doseq [[label f] cases]
+      (println label "->" (kind f) "--" (message f)))))
