@@ -1,4 +1,4 @@
-(ns cvlab.canvas
+(ns cvlab.qt.canvas
   "A paint widget that draws frames and overlays from one data description:
 
      (defn draw [id width height]

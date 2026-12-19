@@ -1,4 +1,4 @@
-(ns cvlab.window-test
+(ns cvlab.qt.window-test
   "Offscreen: the window shows test-pattern frames produced on a worker
    thread, `process` can be redefined while running, a slow `process` doesn't
    block the GUI thread, the source combo switches to a video file and to a
@@ -6,11 +6,11 @@
    and recovered from, and snapshots are saved."
   (:require [cljn-qt.core :as qt]
             [cljn-qt.resource :as r]
-            [cljn-qt.task :as task]
             [cljn-qt.test :as t]
             [cvlab.vision :as cv]
             [cvlab.cli :as cli]
-            [cvlab.main :as main]
+            [cvlab.engine :as engine]
+            [cvlab.qt.main :as main]
             [cvlab.pipeline :as p])
   (:include "cljn_qt/native.hpp" "QImage" "QWidget" "QThread"))
 
@@ -83,18 +83,18 @@ inline void sleep_ms(int ms) { QThread::msleep(static_cast<unsigned long>(ms)); 
               combo (t/find! win "source")
               status (t/find! win "status")]
           (steps 400
-            #(do (check "frames flowing" (pos? (:frames @main/state)))
+            #(do (check "frames flowing" (pos? (:frames @engine/state)))
                  (check "pixmap shown" (cpp/cvlab_window_test.has_pixmap view))
                  (check "status shows fps" (re-find #"test pattern · [0-9.]+ fps · pipeline [0-9.]+ ms" (qt/get status :text)))
                  (check "colour frames" (not (cpp/cvlab_window_test.grayscale view)))
-                 (check "worker running" (= :running (task/status (:task (:worker @main/state)))))
+                 (check "worker running" (some? (:worker @engine/state)))
                  (reset! live0 (cv/live-count))
                  (cpp/cvlab_window_test.save win (str "target/window-pattern.png")))
             ;; Redefine process while running, as from the REPL.
-            #(intern 'cvlab.main 'process (fn [img] (cv/gray img)))
+            #(intern 'cvlab.engine 'process (fn [img] (cv/gray img)))
             #(do (check "redefined process applies" (cpp/cvlab_window_test.grayscale view))
                  ;; Intermediates must be released too.
-                 (intern 'cvlab.main 'process (fn [img] (let [b (cv/blur img 5)]
+                 (intern 'cvlab.engine 'process (fn [img] (let [b (cv/blur img 5)]
                                                           (try (cv/canny b 50 150)
                                                                (finally (cv/release! b)))))))
             #(do (check "edge pipeline" (cpp/cvlab_window_test.grayscale view))
@@ -102,15 +102,15 @@ inline void sleep_ms(int ms) { QThread::msleep(static_cast<unsigned long>(ms)); 
                  ;; Frames are released, not left to the finalizer.
                  (check (str "no frame leak: " @live0 " -> " (cv/live-count))
                         (<= (cv/live-count) (+ @live0 6)))
-                 (intern 'cvlab.main 'process (fn [_] (throw (ex-info "boom" {})))))
+                 (intern 'cvlab.engine 'process (fn [_] (throw (ex-info "boom" {})))))
             #(do (check "process error shown" (re-find #"error: process: boom" (qt/get status :text)))
-                 (reset! frames0 (:frames @main/state))
-                 (intern 'cvlab.main 'process (fn [img] img)))
-            #(do (check "recovers after fix" (> (:frames @main/state) @frames0))
-                 (check "error cleared" (nil? (:error @main/state)))
+                 (reset! frames0 (:frames @engine/state))
+                 (intern 'cvlab.engine 'process (fn [img] img)))
+            #(do (check "recovers after fix" (> (:frames @engine/state) @frames0))
+                 (check "error cleared" (nil? (:error @engine/state)))
                  ;; A pipeline slower than the frame period must not freeze the GUI.
-                 (intern 'cvlab.main 'process (fn [img] (cpp/cvlab_window_test.sleep_ms 300) img))
-                 (reset! frames0 (:frames @main/state))
+                 (intern 'cvlab.engine 'process (fn [img] (cpp/cvlab_window_test.sleep_ms 300) img))
+                 (reset! frames0 (:frames @engine/state))
                  (reset! gui-ticks 0)
                  (reset! probing true)
                  (probe!))
@@ -119,39 +119,38 @@ inline void sleep_ms(int ms) { QThread::msleep(static_cast<unsigned long>(ms)); 
                  (check (str "GUI stays responsive under a slow process: " @gui-ticks " ticks")
                         (> @gui-ticks 16))
                  (check "slow process lowers the frame rate"
-                        (< (- (:frames @main/state) @frames0) 4))
-                 (check "proc-ms measures the slow step" (> (:proc-ms @main/state) 50))
-                 (intern 'cvlab.main 'process (fn [img] img)))
+                        (< (- (:frames @engine/state) @frames0) 4))
+                 (check "proc-ms measures the slow step" (> (:proc-ms @engine/state) 50))
+                 (intern 'cvlab.engine 'process (fn [img] img)))
             ;; Snapshot: the frame on screen, saved as PNG.
-            #(do (reset! snap (main/snapshot! "target/snapshots"))
+            #(do (reset! snap (engine/snapshot! "target/snapshots"))
                  (check "snapshot path" (and (string? @snap) (re-find #"^target/snapshots/cvlab-.*\.png$" @snap)))
                  (let [img (r/load-image @snap)]
                    (check "snapshot is a frame" (= {:width 640 :height 480} (r/image-size img)))
                    (r/release! img))
                  (check "status shows saved path" (re-find #"saved target/snapshots/" (qt/get status :text)))
                  (t/click! (t/find! win "snapshot")))
-            #(do (check "button saves too" (not= @snap (:last-snapshot @main/state)))
+            #(do (check "button saves too" (not= @snap (:last-snapshot @engine/state)))
                  (main/set-source! {:kind :file :path video}))
             #(do (check "file source" (re-find #"^file target/window-test.avi · " (qt/get status :text)))
                  (check "one source open" (= 1 (cv/open-count)))
                  (check "frames are the file's"
-                        (let [img (r/load-image (main/snapshot! "target/snapshots"))
+                        (let [img (r/load-image (engine/snapshot! "target/snapshots"))
                               size (r/image-size img)]
                           (r/release! img)
                           (= {:width 320 :height 240} size)))
-                 (reset! frames0 (:frames @main/state)))
-            #(do (check "file loops" (> (:frames @main/state) (+ @frames0 5)))
+                 (reset! frames0 (:frames @engine/state)))
+            #(do (check "file loops" (> (:frames @engine/state) (+ @frames0 5)))
                  ;; Camera 0 is absent in CI. If a camera exists, it simply runs.
                  (t/choose! combo 1))
             #(do (check "camera choice handled"
-                        (or (some? (:worker @main/state))
+                        (or (some? (:worker @engine/state))
                             (re-find #"error: cvlab: camera 0 not available" (qt/get status :text))))
                  (check "sources not leaked" (<= (cv/open-count) 1))
                  (t/choose! combo 0))
-            #(check "back to pattern" (and (:worker @main/state)
+            #(check "back to pattern" (and (:worker @engine/state)
                                            (re-find #"^test pattern" (qt/get status :text))))))))
-    (main/stop-worker!)
-    (main/drop-current!)
+    (engine/shutdown!)
     (check "source closed on exit" (= 0 (cv/open-count)))
     (check "frames released on exit" (= 0 (cv/live-count))))
   (if (empty? @failures)

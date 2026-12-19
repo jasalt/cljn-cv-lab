@@ -1,9 +1,9 @@
 ;; REPL-driven computer vision: evaluate these forms one at a time against a
-;; running `./dev` (port in .nrepl-port). Each change shows up on the next
+;; running `bb dev qt` (port in .nrepl-port). Each change shows up on the next
 ;; frame, and the side panel follows because it is a view of the atom.
 
-(in-ns 'cvlab.main)
-(require '[cvlab.pipeline :as p] '[cvlab.vision :as cv] '[cljn-qt.resource :as r])
+(in-ns 'cvlab.engine)
+(require '[cvlab.pipeline :as p] '[cvlab.vision :as cv])
 
 ;; 1. The pipeline is data.
 @p/pipeline
@@ -32,13 +32,13 @@
 (p/add-step! :invert)
 
 ;; 5. Switch the source: a file, the camera, back to the pattern.
-(set-source! {:kind :file :path "target/window-test.avi"})
-(set-source! {:kind :camera :index 0})
-(set-source! default-source)
+(start! {:kind :file :path "target/window-test.avi"})
+(start! {:kind :camera :index 0})
+(start! default-source)
 
 ;; 6. Bypass the pipeline entirely.
 (defn process [img] (cv/canny img 30 90))
-(defn process [img] (p/run-pipeline img @p/pipeline))   ; and back
+(defn process [img] (p/run img @p/pipeline))   ; and back
 
 ;; 7. Health: no frame handles pile up, and the loop keeps its frame rate.
-[(r/live-count) (cv/open-count) (:fps @state) (:error @state)]
+[(cv/live-count) (cv/open-count) (:fps @state) (:error @state)]

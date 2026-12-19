@@ -9,7 +9,7 @@
          (env/jank-flags ["-I/a" "-DQT" "-L/b" "-lQt" "-pthread"]))))
 
 (deftest filtering
-  (is (= ["window-test"] (map key (tests/select-tests ["window-test"]))))
+  (is (= ["qt.window-test"] (map key (tests/select-tests ["qt.window-test"]))))
   (is (every? #(= :qt (:flavour (val %))) (tests/select-tests ["qt"])))
   (is (thrown? Exception (tests/select-tests ["missing"]))))
 

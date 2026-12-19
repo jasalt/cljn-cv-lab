@@ -4,7 +4,7 @@ An OpenCV desktop demo in ClojureNative (jank) with
 [cljn-qt](https://github.com/jasalt/cljn-qt). See [plan.md](plan.md).
 
 Status: plan steps 0–6 (all done; the camera path is untested, see Notes). A window shows the test pattern, a camera or a video
-file. A worker thread (`cljn-qt.task/worker`) grabs each frame and runs it
+file. A worker thread (`cvlab.engine` future) grabs each frame and runs it
 through the pipeline; the GUI thread only shows the newest frame, so a slow
 pipeline lowers the frame rate without freezing the window. The pipeline is an
 atom of step maps, shown in a side panel (sliders, toggles, add/remove) that is
@@ -13,7 +13,7 @@ a view of that atom. The Snapshot button saves the frame on screen as a PNG in
 
 ![window](docs/img/window.png)
 
-(Offscreen render from `panel-test`: test pattern through gray → blur → canny,
+(Offscreen render from `qt.panel-test`: test pattern through gray → blur → canny,
 with the pipeline panel on the right.)
 
 ## Layout
@@ -24,9 +24,9 @@ with the pipeline panel on the right.)
                                ├─ native/cvlab/qt_bridge.cpp    # Qt -> target/libcvlab_qt.so
                                ├─ src/cvlab/vision.jank         # sources + ops on Mat handles, ex-info errors
                                ├─ src/cvlab/pipeline.jank       # pipeline atom, defmulti steps, run-pipeline
-                               ├─ src/cvlab/panel.jank          # side panel: view of the pipeline atom
-                               ├─ src/cvlab/canvas.jank         # paint widget: :image :text :polyline
-                               ├─ src/cvlab/main.jank           # window, worker, snapshot
+                               ├─ src/cvlab/engine.jank         # frame worker, latest result, snapshots
+                               ├─ src/cvlab/view_model.jank     # status, controls and scene data
+                               ├─ src/cvlab/qt/                 # retained window, panel and canvas
                                ├─ native/cvlab/mat_handle.hpp   # convert<cv::Mat> resource handle
                                ├─ bench/cvlab/bench.jank        # bb bench: Mat vs QImage handles
                                ├─ test/cvlab/*_test.jank        # offscreen, no camera needed
@@ -56,10 +56,10 @@ The override can rewrite `devenv.lock`. After leaving the local shell, run
 `bb clean` when switching compilers to avoid reusing old AOT binaries.
 
 ```sh
-devenv shell -- bb dev                 # JIT + nREPL (.nrepl-port), test pattern
-devenv shell -- bb dev --camera 0      # or --file clip.avi (loops)
-devenv shell -- bb run main            # AOT binary target/main (no nREPL)
-devenv shell -- bb test                # offscreen AOT tests (or bb test panel-test)
+devenv shell -- bb dev qt              # JIT + nREPL (.nrepl-port), test pattern
+devenv shell -- bb dev qt --camera 0   # or --file clip.avi (loops)
+devenv shell -- bb run qt.main         # AOT binary target/qt.main (no nREPL)
+devenv shell -- bb test                # all tests (or bb test core / bb test qt)
 devenv shell -- bb test:bb             # build tooling tests
 devenv shell -- bb bench 100           # AOT benchmark
 ```
@@ -69,12 +69,13 @@ From the REPL:
 See `examples/repl_demo.jank` for a tour. In short:
 
 ```clojure
-(in-ns 'cvlab.main)
+(in-ns 'cvlab.engine)
+(require '[cljn-qt.core :as qt] '[cvlab.pipeline :as p])
 (swap! p/pipeline assoc-in [1 :k] 15)  ; the next frame and the panel follow
 (p/add-step! :threshold)
 (p/set-step! :gray (fn [img _] ...))   ; redefine a step (defmethod doesn't work over nREPL)
-(set-source! {:kind :file :path "target/window-test.avi"})
-(snapshot!)                            ; => "snapshots/cvlab-20261218-....png"
+(start! {:kind :file :path "target/window-test.avi"})
+(qt/gui snapshot!)                     ; => "snapshots/cvlab-20261218-....png"
 @state                                 ; {:worker :spec :frames :fps :proc-ms :error}
 ```
 
@@ -87,9 +88,9 @@ frames are about 1 MB each and the finalizer runs too late at 30 fps.
 
 ![face overlay](docs/img/faces.png)
 
-The view is `cvlab.canvas`, a paint widget with `:image` and `:text` next to
+The view is `cvlab.qt.canvas`, a paint widget with `:image` and `:text` next to
 `:polyline` (see `docs/paint-image.md`). One command list draws the frame and
-the overlays; `canvas/fit` maps frame pixels to widget pixels. Pipeline ops
+the overlays; `cvlab.scene/fit` maps frame pixels to widget pixels. Pipeline ops
 can `annotate`: the `:faces` op runs a Haar cascade (`cvlab.vision/detect-faces`,
 inside `libcvlab.so`, on a copy shrunk to 320 px) and returns rects as plain
 maps, which the window turns into boxes and labels. It is off by default and is
@@ -130,12 +131,13 @@ handles leak in any variant. Not compared with Python/PySide yet.
   it loaded `cljn_qt/resource.o`.
 - No camera in the sandbox. Tests cover the camera path only as the
   "camera not available" error.
-- `target/main` (from `bb run main`) is the AOT binary. It links `libcvlab.so`
+- `target/qt.main` (from `bb run qt.main`) is the AOT binary. It links `libcvlab.so`
   from the same directory, so run it through `bb run` (which sets
   `LD_LIBRARY_PATH`) or set that yourself. It stays up until the window is
   closed; offscreen it runs until killed.
 - Not measured: startup time to first frame, or a comparison with an
   equivalent Python/PySide script (plan open question 3). `bb bench` covers
   per-frame cost only.
-- `bb test` takes about 3 minutes from a clean cache and runs six
-  tests: spike, pipeline, panel, window, canvas, detect. The benchmark is separate.
+- `bb test core` runs pipeline, engine, scene and view-model tests without
+  cljn-qt. `bb test qt` runs spike, panel, window, canvas and detect offscreen.
+  The benchmark is separate.

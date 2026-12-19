@@ -1,4 +1,4 @@
-(ns cvlab.panel
+(ns cvlab.qt.panel
   "Side panel: a pure view of the `cvlab.pipeline/pipeline` atom, kept in sync
    by cljn-qt.ui/mount!. Controls `swap!` the atom; nothing else holds state,
    so evaluating (swap! p/pipeline ...) at the REPL updates the controls too.

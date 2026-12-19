@@ -1,0 +1,170 @@
+(ns cvlab.engine
+  (:require [cvlab.cli :as cli]
+            [cvlab.pipeline :as p]
+            [cvlab.vision :as cv]))
+
+(def default-source cli/default-source)
+
+(def frame-ms "Target frame period for sources that don't block (pattern, file)." 33)
+
+(defonce state
+  ;; :worker owns a single latest-frame slot. :active includes retiring workers.
+  ;; :spec    what was last opened       :frames  frames shown
+  ;; :fps     shown frames per second, updated twice a second
+  ;; :proc-ms moving average of pipeline time per frame, measured on the worker
+  ;; :error   last error message or nil  :last-snapshot  path or nil
+  (atom {:worker nil :generation 0 :active 0 :spec nil :frames 0 :fps 0.0 :proc-ms 0.0 :error nil :last-snapshot nil}))
+
+(defonce current
+  ;; {:frame Mat-handle :shapes [...]} on screen, GUI thread only. The canvas
+  ;; draws it and snapshot! saves it; it is released when replaced.
+  (atom nil))
+
+(defn process
+  "Frame in; called for every frame on the worker thread. Runs the pipeline
+   atom by default; redefine from the REPL to bypass it. Return a frame handle
+   (the input itself or a new one; the input is released when it is a new one)
+   or {:frame handle :shapes [...]} to add overlay shapes. Don't touch UI
+   widgets here."
+  [img]
+  (p/run img @p/pipeline))
+
+(defn- normalise
+  "What `process` returned, as {:frame :shapes}."
+  [out]
+  (if (and (map? out) (contains? out :frame))
+    {:frame (:frame out) :shapes (vec (:shapes out))}
+    {:frame out :shapes []}))
+
+(defn- release-result! [{:keys [frame]}] (when frame (cv/release! frame)))
+
+(defonce ^:private notify-fn (atom (fn [])))
+
+(defonce ^:private pending (atom false))
+
+(defn set-notify! [f]
+  (reset! notify-fn f)
+  (reset! pending false))
+
+(defn- notify! []
+  (when (compare-and-set! pending false true) (@notify-fn)))
+
+(defn- update-worker! [worker f]
+  (swap! state (fn [s] (if (identical? worker (:worker s)) (f s) s))))
+
+(defn- note-error! [worker msg]
+  (update-worker! worker #(assoc % :error msg))
+  (notify!))
+
+(defn- produce-frames
+  "The worker body. Owns its source: opens it, closes it when cancelled or
+   failed, and releases the result it last published. `slot` holds the newest
+   unshown result (older ones are released here, so frames are dropped rather
+   than queued)."
+  [spec {:keys [slot] :as worker}]
+  (let [src (cv/open! spec)
+        paced? (not= :camera (:kind spec))]
+    (try
+      (while (identical? worker (:worker @state))
+        (let [t0 (cv/now-seconds)
+              ;; A grab failure (camera hiccup) is reported and retried; the
+              ;; last frame stays on screen. The source reopens the device.
+              frame (try (cv/grab src)
+                         (catch cpp/jank.runtime.object_ref e
+                           (note-error! worker (or (ex-message e) (pr-str e)))
+                           nil))
+              out (when frame
+                    (try
+                      (let [o (normalise (process frame))]
+                        (when-not (identical? (:frame o) frame) (cv/release! frame))
+                        o)
+                      (catch cpp/jank.runtime.object_ref e
+                        (when-not (cv/released? frame) (cv/release! frame))
+                        (note-error! worker (str "process: " (or (ex-message e) (pr-str e))))
+                        nil)))
+              spent (- (cv/now-seconds) t0)]
+          (when out
+            (update-worker! worker (fn [s] (assoc s :error nil :proc-ms (+ (* 0.9 (:proc-ms s)) (* 100.0 spent)))))
+            (when-let [old (first (swap-vals! slot (constantly out)))] (release-result! old))
+            (notify!))
+          ;; A failing grab or process would spin; a pattern or file has no natural pace.
+          (let [wait-ms (if out
+                          (if paced? (- frame-ms (* 1000.0 spent)) 0)
+                          100)]
+            (when (pos? wait-ms) (cv/sleep-ms wait-ms)))))
+      (finally
+        (when-let [old (first (swap-vals! slot (constantly nil)))] (release-result! old))
+        (cv/close! src)))))
+
+(defn start! [spec]
+  ;; Replacing the worker cancels its predecessor without waiting for a grab.
+  (let [worker {:slot (atom nil)}]
+    (swap! state #(-> % (update :generation inc) (update :active inc)
+                      (assoc :worker worker :spec spec :error nil :drop? false)))
+    (future
+      (try
+        (when (identical? worker (:worker @state)) (produce-frames spec worker))
+        (catch cpp/jank.runtime.object_ref e
+          (update-worker! worker #(assoc % :worker nil :drop? true :error (or (ex-message e) (pr-str e))))
+          (notify!))
+        (finally (swap! state update :active dec))))
+    spec))
+
+(defn cancel! [] (swap! state assoc :worker nil) nil)
+
+(defn stop!
+  ([] (stop! 3000))
+  ([timeout-ms]
+   (cancel!)
+   (loop [left timeout-ms]
+     (when (and (pos? (:active @state)) (pos? left))
+       (cv/sleep-ms 10)
+       (recur (- left 10))))))
+
+;; ---- GUI side: keep the newest result, draw it -------------------------------------------
+
+(defonce ^:private fps-window (atom {:t 0.0 :n 0}))
+
+(defn- count-frame! []
+  (let [t (cv/now-seconds)
+        {t0 :t n :n} (swap! fps-window update :n inc)
+        dt (- t t0)]
+    (swap! state update :frames inc)
+    (when (>= dt 0.5)
+      (when (pos? t0) (swap! state assoc :fps (/ n dt)))
+      (reset! fps-window {:t t :n 0}))))
+
+(defn drop-current! []
+  (when-let [old (first (swap-vals! current (constantly nil)))] (release-result! old)))
+
+(defn take-latest!
+  "UI thread only. Reset pending before reading the slot so a racing publish wakes us."
+  []
+  (let [changed? (first (swap-vals! pending (constantly false)))
+        {:keys [worker drop?]} @state]
+    (cond
+      drop? (do (swap! state assoc :drop? false) (drop-current!) true)
+      worker (if-let [out (first (swap-vals! (:slot worker) (constantly nil)))]
+               (if (identical? worker (:worker @state))
+                 (do (release-result! (first (swap-vals! current (constantly out))))
+                     (count-frame!) true)
+                 (do (release-result! out) false))
+               changed?)
+      :else changed?)))
+
+(defn snapshot!
+  "Save the frame on screen (without overlays) as a PNG in dir (default
+   \"snapshots\"). Returns the path, or nil when no frame has been shown yet."
+  ([] (snapshot! "snapshots"))
+  ([dir]
+   (if-let [f (:frame @current)]
+     (let [path (cv/snapshot-path dir)]
+       (when-not (cv/save! f path) (throw (ex-info "snapshot failed" {:path path})))
+       (swap! state assoc :last-snapshot path)
+       path)
+     (do (swap! state assoc :error "no frame to save yet") (notify!) nil))))
+
+(defn shutdown! []
+  (set-notify! (fn []))
+  (stop!)
+  (drop-current!))

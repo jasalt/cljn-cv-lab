@@ -1,7 +1,7 @@
 # ADR: Qt retained-mode shell (`cvlab.qt.*`)
 
 - Date: 2026-12-19
-- Status: Accepted, not implemented
+- Status: Implemented
 - Parent: [gui-shells-and-shared-core](2026-12-19-gui-shells-and-shared-core.md)
 - Depends on: native layer, engine, view-model ADRs
 
@@ -92,4 +92,8 @@ The success lines stay the same.
 
 ## Implementation notes
 
-(Fill in while implementing.)
+Frame notifications refresh the canvas and status together. A state watch
+pushes source/error changes and shows saved paths synchronously on the GUI
+thread. The canvas forget hook removes the watch and cancels capture.
+All five Qt tests passed offscreen. `bb dev qt` also needs the AOT runtime
+library path for the Qt bridge's dependency on libcvlab.

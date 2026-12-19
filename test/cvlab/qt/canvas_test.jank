@@ -1,4 +1,4 @@
-(ns cvlab.canvas-test
+(ns cvlab.qt.canvas-test
   "Step 5, offscreen: the canvas draws a Mat frame, polylines and text from one
    command list; the fit maps image coordinates to widget coordinates so an
    overlay lands on the right pixels; bad commands paint nothing but the
@@ -8,7 +8,7 @@
             [cljn-qt.resource :as r]
             [cljn-qt.test :as t]
             [cvlab.scene :as scene]
-            [cvlab.canvas :as canvas]
+            [cvlab.qt.canvas :as canvas]
             [cvlab.vision :as cv])
   (:include "cljn_qt/native.hpp" "QImage" "QWidget"))
 
@@ -90,7 +90,7 @@ inline int count(long long id, QString const &c) {
                  (canvas/update! c))
             #(do (check "released image paints only the background" (= "#202020" (cpp/cvlab_canvas_test.at c 200 100)))
                  ;; Live redefinition of the handler var.
-                 (intern 'cvlab.canvas-test 'draw (fn [_ _ _] [[:background "#0000ff"]]))
+                 (intern 'cvlab.qt.canvas-test 'draw (fn [_ _ _] [[:background "#0000ff"]]))
                  (canvas/update! c))
             #(do (check "redefined handler applies" (= "#0000ff" (cpp/cvlab_canvas_test.at c 200 100)))
                  (qt/destroy! c))

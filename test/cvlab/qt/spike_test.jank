@@ -1,4 +1,4 @@
-(ns cvlab.spike-test
+(ns cvlab.qt.spike-test
   "Step 0 and 4: OpenCV headers stay in libcvlab.so (except core), frames are
    cv::Mat handles that go through ops without conversion, QImage handles
    still work for the same ops, images save, native errors become ex-info."

@@ -1,12 +1,13 @@
-(ns cvlab.panel-test
+(ns cvlab.qt.panel-test
   "Step 2 (UI half), offscreen: the side panel is a view of the pipeline atom.
    Sliders, checkboxes and buttons change the atom, and atom changes from the
    REPL show up in the controls and in the frames on screen."
   (:require [cljn-qt.core :as qt]
             [cljn-qt.test :as t]
             [cljn-qt.ui :as ui]
-            [cvlab.main :as main]
-            [cvlab.panel :as panel]
+            [cvlab.engine :as engine]
+            [cvlab.qt.main :as main]
+            [cvlab.qt.panel :as panel]
             [cvlab.pipeline :as p])
   (:include "cljn_qt/native.hpp" "QImage" "QWidget"))
 
@@ -99,8 +100,7 @@ inline bool save(long long id, QString const &path) { return jqt::widget(id)->gr
           #(do (check "empty pipeline shows the raw frame" (< (cpp/cvlab_panel_test.binary_share view) 0.5))
                (check "no step controls left"
                       (nil? (try (ctl win "step-0-on") (catch cpp/jank.runtime.object_ref _ nil)))))))))
-  (main/stop-worker!)
-  (main/drop-current!)
+  (engine/shutdown!)
   (if (empty? @failures)
     (println "panel controls and pipeline atom stay in sync")
     (do (println "panel test FAILED:" (pr-str @failures))

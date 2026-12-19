@@ -1,0 +1,45 @@
+(ns cvlab.engine-test
+  (:require [cvlab.engine :as engine]
+            [cvlab.vision :as cv]))
+
+(defn- check [label ok]
+  (when-not ok (throw (ex-info label {:state @engine/state}))))
+
+(defn- until! [label ready?]
+  (loop [left 500]
+    (engine/take-latest!)
+    (when-not (ready?)
+      (check label (pos? left))
+      (cv/sleep-ms 10)
+      (recur (dec left)))))
+
+(defn -main [& _]
+  (let [wakes (atom 0) produced (atom 0) base (cv/live-count)]
+    (engine/set-notify! #(swap! wakes inc))
+    (intern 'cvlab.engine 'process (fn [m] (swap! produced inc) m))
+    (try
+      (engine/start! engine/default-source)
+      (loop [left 500]
+        (when (< @produced 10)
+          (check "producer stalled" (pos? left))
+          (cv/sleep-ms 10)
+          (recur (dec left))))
+      (check "coalesced" (= 1 @wakes))
+      (until! "fps" #(pos? (:fps @engine/state)))
+      (check "frames" (pos? (:frames @engine/state)))
+      (check "snapshot" (re-find #"\.png$" (engine/snapshot! "target/snapshots")))
+      (intern 'cvlab.engine 'process (fn [m] (cv/gray m)))
+      (until! "gray" #(= 1 (cv/channels (:frame @engine/current))))
+      (intern 'cvlab.engine 'process (fn [_] (throw (ex-info "boom" {}))))
+      (until! "error" #(= "process: boom" (:error @engine/state)))
+      (intern 'cvlab.engine 'process identity)
+      (until! "recovery" #(nil? (:error @engine/state)))
+      (engine/start! {:kind :file :path "target/missing-engine-video.avi"})
+      (until! "failed open" #(and (:error @engine/state) (nil? (:worker @engine/state)) (nil? @engine/current)))
+      (engine/start! engine/default-source)
+      (engine/start! {:kind :pattern :width 96 :height 64})
+      (until! "replacement" #(and @engine/current (= 96 (:width (cv/size (:frame @engine/current))))))
+      (finally (engine/shutdown!)))
+    (check "sources closed" (zero? (cv/open-count)))
+    (check "no frame leaks" (= base (cv/live-count)))
+    (println "engine frames, errors, sources, snapshot and leaks passed")))

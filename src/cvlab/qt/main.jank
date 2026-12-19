@@ -1,0 +1,75 @@
+(ns cvlab.qt.main
+  (:require [cljn-qt.core :as qt]
+            [cvlab.engine :as engine]
+            [cvlab.qt.canvas :as canvas]
+            [cvlab.qt.panel :as panel]
+            [cvlab.cli :as cli]
+            [cvlab.layout :as layout]
+            [cvlab.view-model :as vm]))
+
+;; Widget ids, set by ui.
+(defonce view (atom nil))
+(defonce status (atom nil))
+
+(defn draw [_ w h] (vm/frame-scene @engine/state @engine/current w h))
+
+(defn set-source! [spec] (qt/gui #(engine/start! spec)))
+
+(defn- show-status! []
+  (when (and @status (qt/alive? @status))
+    (qt/set! @status :text (vm/status-text @engine/state @engine/current))))
+
+(defn- status-changed! [_ _ old new]
+  ;; Frame delivery already refreshes the label. Push other changes independently.
+  (cond
+    ;; Snapshots are UI-thread only; show the saved path before returning.
+    (not= (:last-snapshot old) (:last-snapshot new)) (show-status!)
+    (or (not= (:spec old) (:spec new)) (not= (:error old) (:error new)))
+    (qt/later! 0 show-status!)))
+
+(defn- refresh! []
+  (when (and @view (qt/alive? @view) (engine/take-latest!))
+    (canvas/update! @view)
+    (show-status!)))
+
+(defn ui
+  "Build and show the window, starting a worker for `spec`. Returns the window id."
+  ([] (ui cli/default-source))
+  ([spec]
+   (let [files (filter #(= :file (:kind %)) [spec])
+         win (qt/make :QWidget {:window-title (:title layout/window) :layout :hbox :object-name "window"})
+         left (qt/make :QWidget {:layout [:vbox {:margins 0}] :stretch 1} win)
+         side (qt/make :QWidget {:layout [:vbox {:margins 0}] :minimum-width (:width layout/side) :maximum-width (:width layout/side)
+                                 :object-name "side"} win)
+         bar (qt/make :QWidget {:layout [:hbox {:margins 0}]} left)
+         _ (qt/make :QLabel {:text (:source layout/text)} bar)
+         combo (qt/make :QComboBox {:object-name "source" :items (vm/source-items files)} bar)
+         _ (qt/make :QWidget {:stretch 1} bar)
+         snap (qt/make :QPushButton {:object-name "snapshot" :text (:snapshot layout/text)} bar)
+         v (canvas/make #'draw {:object-name "view" :stretch 1 :minimum-size layout/canvas} left)
+         s (qt/make :QLabel {:object-name "status"} left)]
+     (reset! view v) (reset! status s)
+     (engine/set-notify! #(qt/later! 0 refresh!))
+     (add-watch engine/state ::status status-changed!)
+     (swap! qt/forget-hooks assoc ::window
+            (fn [id]
+              (when (= id v)
+                (remove-watch engine/state ::status)
+                (reset! view nil) (reset! status nil)
+                (engine/set-notify! (fn []))
+                (engine/cancel!))))
+     (qt/select-value! combo spec)
+     (panel/mount! side)
+     ;; Vars, so REPL redefinitions apply to the running window.
+     (qt/on! combo :current-index-changed (fn [_] (#'set-source! (qt/current-data combo))))
+     (qt/on! snap :clicked (fn [] (engine/snapshot!)))
+     (set-source! spec)
+     (qt/set! win :size (select-keys layout/window [:width :height]))
+     (qt/show! win)
+     win)))
+
+(defn -main [& args]
+  (let [spec (cli/parse-args args)]
+    (try
+      (qt/run! #(ui spec) {:nrepl? true})
+      (finally (engine/shutdown!)))))

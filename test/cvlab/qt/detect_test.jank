@@ -1,4 +1,4 @@
-(ns cvlab.detect-test
+(ns cvlab.qt.detect-test
   "Step 5: Haar face detection as a pipeline step. Detection results are plain
    maps in frame pixels; the window draws them as canvas commands. Needs
    target/fixtures/lena.jpg (scripts/fetch-fixtures.sh); without it the
@@ -6,8 +6,9 @@
   (:require [cljn-qt.core :as qt]
             [cljn-qt.resource :as r]
             [cljn-qt.test :as t]
-            [cvlab.canvas :as canvas]
-            [cvlab.main :as main]
+            [cvlab.qt.canvas :as canvas]
+            [cvlab.engine :as engine]
+            [cvlab.qt.main :as main]
             [cvlab.pipeline :as p]
             [cvlab.vision :as cv]
             [cvlab.qt.image :as qi])
@@ -84,7 +85,7 @@ inline bool save(long long id, QString const &path) { return jqt::widget(id)->gr
       (check "shapes are in colour-frame coordinates, frame is gray" (= 1 (cv/channels (:frame res))))
       (cv/release! (:frame res))
       ;; Draw it: the overlay box must show up on the canvas.
-      (reset! main/current {:frame m :shapes (:shapes res)})
+      (reset! engine/current {:frame m :shapes (:shapes res)})
       (qt/run!
         (fn []
           (let [win (qt/make :QWidget {:layout :vbox})
@@ -95,7 +96,7 @@ inline bool save(long long id, QString const &path) { return jqt::widget(id)->gr
                 (try
                   (reset! with-overlay (cpp/cvlab_detect_test.yellow c))
                   (cpp/cvlab_detect_test.save c "target/detect-overlay.png")
-                  (reset! main/current {:frame m :shapes []})
+                  (reset! engine/current {:frame m :shapes []})
                   (canvas/update! c)
                   (catch cpp/jank.runtime.object_ref e (swap! failures conj (str "threw: " (ex-message e)))))
                 (qt/later! 200
@@ -108,7 +109,7 @@ inline bool save(long long id, QString const &path) { return jqt::widget(id)->gr
                       (catch cpp/jank.runtime.object_ref e (swap! failures conj (str "threw: " (ex-message e)))))
                     (qt/destroy! win)
                     (qt/stop!))))))))
-      (reset! main/current nil)
+      (reset! engine/current nil)
       (cv/release! m)
       (check "photo checks leak nothing" (= base (+ (cv/live-count) (r/live-count))))
       (finish))))

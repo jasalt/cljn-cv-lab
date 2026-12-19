@@ -1,10 +1,11 @@
-{"main"          {:ns cvlab.main          :flavour :qt}
+{"qt.main"          {:ns cvlab.qt.main          :flavour :qt}
  "bench"         {:ns cvlab.bench         :flavour :qt}
- "spike-test"    {:ns cvlab.spike-test    :flavour :qt :success "^spike opencv ops, sources and errors passed$"}
+ "qt.spike-test"    {:ns cvlab.qt.spike-test    :flavour :qt :success "^spike opencv ops, sources and errors passed$"}
+ "engine-test" {:ns cvlab.engine-test :flavour :core :success "^engine frames, errors, sources, snapshot and leaks passed$"}
  "scene-test" {:ns cvlab.scene-test :flavour :core :success "^scene format, fit and validation passed$"}
  "view-model-test" {:ns cvlab.view-model-test :flavour :core :success "^view model passed$"}
  "pipeline-test" {:ns cvlab.pipeline-test :flavour :core :success "^pipeline data, defmulti and release discipline passed$"}
- "panel-test"    {:ns cvlab.panel-test    :flavour :qt :success "^panel controls and pipeline atom stay in sync$"}
- "window-test"   {:ns cvlab.window-test   :flavour :qt :success "^window frames, live process, sources and errors passed$"}
- "canvas-test"   {:ns cvlab.canvas-test   :flavour :qt :success "^canvas draws Mat frames with overlays from data$"}
- "detect-test"   {:ns cvlab.detect-test   :flavour :qt :success "^face detection step, overlays and errors passed$"}}
+ "qt.panel-test"    {:ns cvlab.qt.panel-test    :flavour :qt :success "^panel controls and pipeline atom stay in sync$"}
+ "qt.window-test"   {:ns cvlab.qt.window-test   :flavour :qt :success "^window frames, live process, sources and errors passed$"}
+ "qt.canvas-test"   {:ns cvlab.qt.canvas-test   :flavour :qt :success "^canvas draws Mat frames with overlays from data$"}
+ "qt.detect-test"   {:ns cvlab.qt.detect-test   :flavour :qt :success "^face detection step, overlays and errors passed$"}}

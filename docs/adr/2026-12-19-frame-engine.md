@@ -1,7 +1,7 @@
 # ADR: `cvlab.engine`, the toolkit-free frame loop
 
 - Date: 2026-12-19
-- Status: Accepted, not implemented
+- Status: Implemented
 - Parent: [gui-shells-and-shared-core](2026-12-19-gui-shells-and-shared-core.md)
 - Depends on: [toolkit-free-native-layer](2026-12-19-toolkit-free-native-layer.md)
 
@@ -165,4 +165,9 @@ Success line: `engine frames, errors, sources, snapshot and leaks passed`.
 
 ## Implementation notes
 
-(Fill in while implementing.)
+Worker identity acts as the cancellation token. Replacing it prevents old
+workers from updating status. `:active` counts retiring workers too, so
+`stop!` waits for all their sources to close (zero open after shutdown).
+The core test checks coalescing over ten produced frames, uses a missing
+file for deterministic open failure, and checks handles before GC. PNG
+reload and dimensions are covered by the Qt window test.

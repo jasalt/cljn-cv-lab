@@ -48,6 +48,7 @@
     (when-not (= "--build-only" (first args))
       (apply p/exec {:extra-env runtime-env} bin args))))
 
-(defn dev! [args]
+(defn dev! [[shell & args]]
+  (when-not (= shell "qt") (throw (ex-info "Usage: bb dev qt [args]" {})))
   (native/build! :qt)
-  (apply p/exec (concat (env/command :qt) ["run-main" "cvlab.dev-main"] args)))
+  (apply p/exec {:extra-env runtime-env} (concat (env/command :qt) ["run-main" "cvlab.qt.dev-main"] args)))
