@@ -14,11 +14,16 @@ in
     pkgs.gcc
     pkgs.pkg-config
     pkgs.babashka
+    pkgs.git
+    pkgs.glfw
+    pkgs.libGL
   ];
 
   env = {
     # Same flag name as cljn-qt: one glibc, no host-binary patching needed.
     JQT_NIX_ENV = "1";
+    # GLVND needs a vendor driver built against the same glibc (also for Xvfb).
+    CVLAB_MESA_LIB = "${pkgs.mesa}/lib";
     JANK = "${jank}/bin/jank";
     CVLAB_CASCADES = "${pkgs.opencv}/share/opencv4/haarcascades";
     QT_PLUGIN_PATH = "${qt.qtbase}/${pluginPrefix}:${qt.qtwayland}/${pluginPrefix}";

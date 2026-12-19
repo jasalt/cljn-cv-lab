@@ -3,6 +3,8 @@
  :tasks
  {:requires ([babashka.fs :as fs] [cvlab.jank :as jank] [cvlab.tests :as tests] [cvlab.checks :as checks])
   native   (cvlab.native/build! :qt)
+  imgui:deps {:requires ([cvlab.imgui-deps :as imgui]) :task (imgui/build!)}
+  build:example (jank/build! (first *command-line-args*))
   build    (jank/build! (first *command-line-args*))
   run      {:override-builtin true :task (apply jank/run! *command-line-args*)}
   dev      (jank/dev! *command-line-args*)

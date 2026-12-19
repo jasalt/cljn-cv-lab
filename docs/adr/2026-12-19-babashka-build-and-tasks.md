@@ -290,3 +290,11 @@ Steps 2–3: `bb test core` excludes Qt flags, libraries and module paths.
 `bb check:boundary` checks core files and overlay source code, not prose
 in overlay documentation. It also runs before filtered tests. A temporary
 `cljn-qt.core` require failed both entry points at the expected file and line.
+
+Step 4: commons pins Dear ImGui `1.92.9 WIP` (`IMGUI_VERSION_NUM 19284`).
+`bb imgui:deps` fetches the commit from a matching local commons checkout
+or GitHub and symlinks `include` to its private checkout to keep headers in
+sync. `pkg-config` resolves `glfw3` and `gl`. The GLVND loader also needs a
+compatible driver: ImGui runs add the pinned Mesa library path. Without it,
+GLFW failed to find GLX framebuffer configs on Xvfb. Verified the visible
+`eo1-hello` window with `xdotool` on Xvfb. No ImPlot dependency is needed.

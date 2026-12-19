@@ -3,7 +3,8 @@
             [babashka.process :as p]
             [clojure.edn :as edn]
             [cvlab.env :as env]
-            [cvlab.native :as native]))
+            [cvlab.native :as native]
+            [cvlab.imgui-deps :as imgui]))
 
 (def targets (edn/read-string (slurp "bb/targets.edn")))
 
@@ -11,19 +12,23 @@
   (or (targets id) (throw (ex-info "Unknown build target" {:target id :choices (keys targets)}))))
 
 (defn build! [id]
-  (let [{module :ns flavour :flavour} (target! id)
+  (let [{module :ns flavour :flavour :as target} (target! id)
         ;; Never share caches: docs/upstream-issues/2026-12-19-aot-object-dso-handle-out-of-range
         cache (str "target/_cache/" id)
         tmp (fs/absolutize (str "target/tmp/" id))]
-    (native/build! flavour)
+    (when-not (= flavour :imgui-overlay) (native/build! flavour))
+    (when (#{:imgui :imgui-overlay} flavour) (imgui/build!))
     (when (and (fs/exists? cache)
-               (env/stale? cache (mapcat #(fs/glob % "**.hpp") (cond-> ["src" "native"] (= flavour :qt) (conj (env/qt-src))))))
+               (or (and (#{:imgui :imgui-overlay} flavour)
+                        (env/stale? cache "target/deps/imgui/stamp.edn"))
+                   (env/stale? cache (mapcat #(fs/glob % "**.hpp")
+                                              (conj (env/module-path target) "native")))))
       (fs/delete-tree cache))
     (fs/delete-tree tmp)
     (fs/create-dirs tmp)
     (try
       (apply p/shell {:extra-env {"TMPDIR" (str tmp)}}
-             (concat (env/command flavour) [(str "-O" (or (System/getenv "OPT") 2))
+             (concat (env/command target) [(str "-O" (or (System/getenv "OPT") 2))
                                     "--build-dir" cache "compile" (str module) "--name" id]))
       (println (str "built target/" id))
       (finally (fs/delete-tree tmp)))))
@@ -31,24 +36,29 @@
 (defn binary! [id]
   (env/check!)
   (let [bin (str "target/" id)
-        qt? (= :qt (:flavour (target! id)))
-        inputs (cond-> ["src" "native" "test" "bb/targets.edn" "bb/cvlab/env.clj" "bb/cvlab/native.clj"]
-                 qt? (conj "bench" (env/qt-src)))]
+        {:keys [flavour] :as target} (target! id)
+        inputs (cond-> (into ["bb/targets.edn" "bb/cvlab/env.clj"] (env/module-path target))
+                 (not= flavour :imgui-overlay) (conj "native" "bb/cvlab/native.clj")
+                 (#{:imgui :imgui-overlay} flavour) (conj "bb/cvlab/imgui_deps.clj" "target/deps/imgui/stamp.edn"))]
+    (when (#{:imgui :imgui-overlay} flavour) (imgui/build!))
     (when (or (not (fs/executable? bin))
-              (env/stale? bin inputs))
+              (env/stale? bin (filter fs/exists? inputs)))
       (build! id))
     bin))
 
-(def runtime-env
+(defn runtime-env [flavour]
   {"LD_LIBRARY_PATH" (str (fs/absolutize "target")
+                          (when (#{:imgui :imgui-overlay} flavour)
+                            (str ":" (fs/absolutize "target/deps/imgui/lib")
+                                 (when-let [mesa (System/getenv "CVLAB_MESA_LIB")] (str ":" mesa))))
                           (when-let [path (System/getenv "LD_LIBRARY_PATH")] (str ":" path)))})
 
 (defn run! [id & args]
   (let [bin (binary! id)]
     (when-not (= "--build-only" (first args))
-      (apply p/exec {:extra-env runtime-env} bin args))))
+      (apply p/exec {:extra-env (runtime-env (:flavour (target! id)))} bin args))))
 
 (defn dev! [[shell & args]]
   (when-not (= shell "qt") (throw (ex-info "Usage: bb dev qt [args]" {})))
   (native/build! :qt)
-  (apply p/exec {:extra-env runtime-env} (concat (env/command :qt) ["run-main" "cvlab.qt.dev-main"] args)))
+  (apply p/exec {:extra-env (runtime-env :qt)} (concat (env/command {:flavour :qt}) ["run-main" "cvlab.qt.dev-main"] args)))

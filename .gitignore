@@ -8,6 +8,7 @@
 
 # Build / dev
 target/
+/imgui.ini
 .nrepl-port
 .devenv/
 .devenv.flake.nix

@@ -14,7 +14,7 @@
 
 (defn check! [id pattern]
   (let [bin (jank/binary! id)
-        env (assoc jank/runtime-env "QT_QPA_PLATFORM" (or (System/getenv "QT_QPA_PLATFORM") "offscreen"))
+        env (assoc (jank/runtime-env (:flavour (jank/target! id))) "QT_QPA_PLATFORM" (or (System/getenv "QT_QPA_PLATFORM") "offscreen"))
         {:keys [exit out]} (p/shell {:extra-env env :continue true :out :string :err :out}
                                     "timeout" (or (System/getenv "CVLAB_TEST_TIMEOUT") "300") bin)]
     (print out)

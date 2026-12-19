@@ -1,4 +1,5 @@
-{"qt.main"          {:ns cvlab.qt.main          :flavour :qt}
+{"e01" {:ns e01-hello :flavour :imgui-overlay :example :upstream}
+ "qt.main"          {:ns cvlab.qt.main          :flavour :qt}
  "bench"         {:ns cvlab.bench         :flavour :qt}
  "qt.spike-test"    {:ns cvlab.qt.spike-test    :flavour :qt :success "^spike opencv ops, sources and errors passed$"}
  "engine-test" {:ns cvlab.engine-test :flavour :core :success "^engine frames, errors, sources, snapshot and leaks passed$"}

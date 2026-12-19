@@ -65,7 +65,23 @@ devenv shell -- bb test:bb             # build tooling tests
 devenv shell -- bb bench 100           # AOT benchmark
 ```
 
-From the REPL:
+### ImGui dependency smoke test
+
+For this example only, check out [jank-imgui](https://github.com/kylc/jank-imgui)
+next to this repository (tested at `424e641`), or set `JANK_IMGUI_SRC` to its
+`src` directory. No cljn-qt checkout is needed for the example.
+
+```sh
+devenv shell -- bb imgui:deps          # build pinned Dear ImGui + GLFW/OpenGL2 backends
+devenv shell -- bb build:example e01   # AOT compile upstream's e01_hello.jank
+devenv shell -- bb run e01             # launch the example, building if stale
+```
+
+The first build fetches Dear ImGui from GitHub unless the pinned commit is
+available at `../commons/imgui-sys/lib/imgui`. `bb clean` keeps the dependency
+cache. Launching requires a display with OpenGL support.
+
+### From the REPL (`bb dev qt`)
 
 See `examples/repl_demo.jank` for a tour. In short:
 
