@@ -1,5 +1,6 @@
 {"e01" {:ns e01-hello :flavour :imgui-overlay :example :upstream}
  "overlay-test" {:ns imgui-overlay.overlay-test :flavour :imgui-overlay :success "^jank-imgui overlay passed$"}
+ "e04" {:ns e04-overlay :flavour :imgui-overlay}
  "qt.main"          {:ns cvlab.qt.main          :flavour :qt}
  "bench"         {:ns cvlab.bench         :flavour :qt}
  "qt.spike-test"    {:ns cvlab.qt.spike-test    :flavour :qt :success "^spike opencv ops, sources and errors passed$"}

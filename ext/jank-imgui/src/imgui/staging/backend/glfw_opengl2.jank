@@ -1,0 +1,100 @@
+(ns imgui.staging.backend.glfw-opengl2
+  "Additions to `imgui.backend.glfw-opengl2`, staged for upstream (see
+  upstream.edn). Call from the thread that owns the OpenGL context unless
+  noted."
+  (:include "GLFW/glfw3.h"
+            "imgui_impl_glfw.h"
+            "imgui_impl_opengl2.h"))
+
+(cpp/raw "
+#ifndef GL_BGR
+#define GL_BGR 0x80E0
+#endif
+#ifndef GL_BGRA
+#define GL_BGRA 0x80E1
+#endif
+#ifndef GL_UNPACK_ROW_LENGTH
+#define GL_UNPACK_ROW_LENGTH 0x0CF2
+#endif
+
+namespace imgui::backend::glfw_opengl2
+{
+enum texture_format { rgba = 0, rgb = 1, bgr = 2, bgra = 3, gray = 4 };
+
+// New texture with linear filtering and clamped edges.
+inline unsigned make_texture()
+{
+    GLuint id = 0;
+    glGenTextures(1, &id);
+    glBindTexture(GL_TEXTURE_2D, id);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP);
+    return id;
+}
+
+// Upload w x h 8-bit pixels. `stride` is the row length in pixels (0 = w).
+// Returns glGetError(): 0 on success. Pass the texture id to imgui.draw/image.
+inline int update_texture(unsigned id, void const* pixels, int w, int h, int format, int stride)
+{
+    GLenum fmt = GL_RGBA;
+    GLint internal = GL_RGBA;
+    switch (format) {
+        case rgb: fmt = GL_RGB; internal = GL_RGB; break;
+        case bgr: fmt = GL_BGR; internal = GL_RGB; break;
+        case bgra: fmt = GL_BGRA; break;
+        case gray: fmt = GL_LUMINANCE; internal = GL_LUMINANCE; break;
+        default: break;
+    }
+    glBindTexture(GL_TEXTURE_2D, id);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, stride == w ? 0 : stride);
+    glTexImage2D(GL_TEXTURE_2D, 0, internal, w, h, 0, fmt, GL_UNSIGNED_BYTE, pixels);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+    return (int)glGetError();
+}
+
+// Same, taking the integer address of the pixels.
+inline int update_texture_at(unsigned id, long long address, int w, int h, int format, int stride)
+{
+    return update_texture(id, reinterpret_cast<void const*>(static_cast<uintptr_t>(address)), w, h, format, stride);
+}
+
+inline void delete_texture(unsigned id)
+{
+    GLuint i = id;
+    glDeleteTextures(1, &i);
+}
+}")
+
+;; - Textures and wake-up ------------------------------------------------
+
+(defn ^{:upstream/unit :texture-wake} wake!
+  "Wake the event loop of `run` so it renders a frame. Safe to call from any
+  thread, which is useful with `:idle-frame-rate`."
+  []
+  (cpp/glfwPostEmptyEvent))
+
+(defn ^{:upstream/unit :texture-wake} make-texture
+  "Create an OpenGL texture and return its id (linear filtering, clamped).
+  Pass the id to `imgui.draw/image`."
+  []
+  (long (cpp/imgui.backend.glfw_opengl2.make_texture)))
+
+(defn ^{:upstream/unit :texture-wake} delete-texture! [id]
+  (cpp/imgui.backend.glfw_opengl2.delete_texture (int id)))
+
+(defn ^{:upstream/unit :texture-wake} update-texture!
+  "Upload `w` x `h` 8-bit pixels to texture `id`. `address` is the integer
+  address of the first pixel; the memory only needs to stay valid for the
+  duration of the call. `format` is one of :rgba :rgb :bgr :bgra :gray and
+  `row-stride` is the row length in pixels (default `w`). Returns the
+  OpenGL error code, 0 on success."
+  ([id address w h format] (update-texture! id address w h format w))
+  ([id address w h format row-stride]
+   (let [fmt (case format
+               :rgba 0 :rgb 1 :bgr 2 :bgra 3 :gray 4
+               (throw (ex-info "invalid texture format" {:format format})))]
+     (int (cpp/imgui.backend.glfw_opengl2.update_texture_at
+           (int id) (long address) (int w) (int h) fmt (int row-stride))))))

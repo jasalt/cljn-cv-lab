@@ -1,0 +1,83 @@
+(ns e04-overlay
+  (:require
+   [imgui.ui :as ui]
+   [imgui.staging.ui :as uix]
+   [imgui.draw :as draw]
+   [imgui.backend.glfw-opengl2 :as backend]
+   [imgui.staging.backend.glfw-opengl2 :as bx])
+  (:include "imgui.h"
+            "GLFW/glfw3.h"))
+
+;; Pixels come from a C++ buffer; update-texture! takes its address.
+(cpp/raw "
+namespace e04_overlay {
+  inline long long checker_address() {
+    const int w = 64, h = 64;
+    static unsigned char px[w * h * 3];
+    for (int y = 0; y < h; y++)
+      for (int x = 0; x < w; x++) {
+        bool on = ((x / 8) + (y / 8)) % 2 == 0;
+        unsigned char* p = px + 3 * (y * w + x);
+        p[0] = on ? 230 : 40; p[1] = on ? 120 : 60; p[2] = on ? 30 : 160;   // BGR
+      }
+    return (long long)(uintptr_t)px;
+  }
+
+  inline void close_window() { glfwSetWindowShouldClose(glfwGetCurrentContext(), 1); }
+}")
+
+(defonce state
+  (atom {:on? true :level 3 :ratio 0.5 :mode :fast :name "jank" :texture nil :frames 0}))
+
+(def ^:dynamic *max-frames* nil)
+
+(defn- set-key [k] (fn [v] (swap! state assoc k v)))
+
+(defn root []
+  (ui/with-window {:name "e04-overlay"}
+    ;; unit: on-change
+    (ui/text "unit: on-change")
+    (uix/checkbox {:label "enabled" :checked? (:on? @state) :on-change (set-key :on?)})
+    (uix/slider-int {:label "level" :value (:level @state) :min 0 :max 10
+                     :on-change (set-key :level)})
+    (uix/slider-float {:label "ratio" :value (:ratio @state) :min 0.0 :max 1.0
+                       :on-change (set-key :ratio)})
+    (uix/input-text {:label "name" :text (:name @state) :on-change (set-key :name)})
+    ;; unit: scopes
+    (ui/text "unit: scopes")
+    (uix/with-disabled (not (:on? @state))
+      (uix/with-id "disabled-section"
+        (ui/button {:label "Button"})))
+    ;; unit: combo
+    (ui/text "unit: combo")
+    (uix/combo {:label "mode"
+                :items [{:text "Fast" :value :fast} {:text "Precise" :value :precise}]
+                :value (:mode @state)
+                :on-change (set-key :mode)})
+    ;; unit: draw, texture-wake
+    (ui/text "unit: draw and texture-wake")
+    (let [[x y] (ui/cursor-screen-pos)]
+      (draw/rect-filled [x y] [(+ x 120) (+ y 80)] "#203040" {:rounding 6})
+      (draw/image (:texture @state) [(+ x 8) (+ y 8)] [(+ x 72) (+ y 72)])
+      (draw/polyline [[(+ x 80) (+ y 70)] [(+ x 100) (+ y 12)] [(+ x 114) (+ y 70)]]
+                     "#0af" {:thickness 2 :closed? false})
+      (draw/with-clip-rect [x y] [(+ x 120) (+ y 80)]
+        (draw/text [(+ x 76) (+ y 4)] "#fff" (str "L" (:level @state)) {:size 14}))
+      (ui/dummy [120 84]))
+    (swap! state update :frames inc)
+    (when (and *max-frames* (>= (:frames @state) *max-frames*))
+      (bx/wake!)
+      (cpp/e04_overlay.close_window))))
+
+(defn -main [& args]
+  (let [n (when (= "--frames" (first args)) (parse-long (second args)))]
+    (binding [*max-frames* n]
+      (backend/run {:name "e04-overlay" :width 420 :height 420 :idle-frame-rate 30
+                    :on-init (fn []
+                               (let [id (bx/make-texture)]
+                                 (bx/update-texture! id (cpp/e04_overlay.checker_address) 64 64 :bgr)
+                                 (swap! state assoc :texture id)))}
+                   #'root))
+    (when-let [id (:texture @state)]
+      (bx/delete-texture! id))
+    (println "e04-overlay done" (:frames @state))))
