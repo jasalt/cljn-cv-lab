@@ -1,36 +1,46 @@
 # cljn-cv-lab
 
-An OpenCV desktop demo in ClojureNative (jank) with
-[cljn-qt](https://github.com/jasalt/cljn-qt). See [plan.md](plan.md).
+An OpenCV desktop demo in ClojureNative (jank) with two interchangeable GUI
+shells over one shared core: retained-mode Qt
+([cljn-qt](https://github.com/jasalt/cljn-qt)) and immediate-mode Dear ImGui
+([jank-imgui](https://github.com/kylc/jank-imgui)). See [plan.md](plan.md) and
+the decisions in [docs/adr/](docs/adr/README.md).
 
-Status: plan steps 0–6 (all done; the camera path is untested, see Notes). A window shows the test pattern, a camera or a video
-file. A worker thread (`cvlab.engine` future) grabs each frame and runs it
-through the pipeline; the GUI thread only shows the newest frame, so a slow
-pipeline lowers the frame rate without freezing the window. The pipeline is an
-atom of step maps, shown in a side panel (sliders, toggles, add/remove) that is
-a view of that atom. The Snapshot button saves the frame on screen as a PNG in
-`snapshots/`.
+A window shows the test pattern, a camera or a video file. A worker thread
+(`cvlab.engine` future) grabs each frame and runs it through the pipeline; the
+UI thread only shows the newest frame, so a slow pipeline lowers the frame rate
+without freezing the window. The pipeline is an atom of step maps, shown in a
+side panel (sliders, toggles, add/remove) that is a view of that atom. The
+Snapshot button saves the frame on screen as a PNG in `snapshots/`.
 
-![window](docs/img/window.png)
+| Qt (retained) | ImGui (immediate) |
+|---|---|
+| ![Qt shell](docs/img/qt.png) | ![ImGui shell](docs/img/imgui.png) |
 
-(Offscreen render from `qt.panel-test`: test pattern through gray → blur → canny,
-with the pipeline panel on the right.)
+(Real windows under Xvfb, test pattern through gray, blur, canny. Same content,
+order, labels and behaviour; the widgets look like their toolkit.)
 
 ## Layout
 
 ```
-                  ../cljn-qt  cljn-cv-lab/
-                               ├─ native/cvlab/cvlab.{hpp,cpp}  # OpenCV -> target/libcvlab.so
-                               ├─ native/cvlab/qt_bridge.cpp    # Qt -> target/libcvlab_qt.so
-                               ├─ src/cvlab/vision.jank         # sources + ops on Mat handles, ex-info errors
-                               ├─ src/cvlab/pipeline.jank       # pipeline atom, defmulti steps, run-pipeline
-                               ├─ src/cvlab/engine.jank         # frame worker, latest result, snapshots
-                               ├─ src/cvlab/view_model.jank     # status, controls and scene data
-                               ├─ src/cvlab/qt/                 # retained window, panel and canvas
-                               ├─ native/cvlab/mat_handle.hpp   # convert<cv::Mat> resource handle
-                               ├─ bench/cvlab/bench.jank        # bb bench: Mat vs QImage handles
-                               ├─ test/cvlab/*_test.jank        # offscreen, no camera needed
-                               └─ bb.edn                        # tasks; bb/cvlab/ holds build logic
+                  cljn-cv-lab/
+                   ├─ native/cvlab/cvlab.{hpp,cpp}  # OpenCV only -> target/libcvlab.so
+                   ├─ native/cvlab/qt_bridge.cpp    # Qt image bridge -> target/libcvlab_qt.so
+                   ├─ native/cvlab/mat_handle.hpp   # convert<cv::Mat> resource handle
+                   │  shared core: no Qt, no ImGui (bb check:boundary)
+                   ├─ src/cvlab/vision.jank         # sources + ops on Mat handles, ex-info errors
+                   ├─ src/cvlab/pipeline.jank       # pipeline atom, defmulti steps, run-pipeline
+                   ├─ src/cvlab/engine.jank         # frame worker, latest frame, snapshots
+                   ├─ src/cvlab/{scene,layout,cli,view_model}.jank  # scene data, sizes, options, UI data
+                   │  shells: one per toolkit, same design
+                   ├─ src/cvlab/qt/                 # retained: main, panel, canvas, image
+                   ├─ src/cvlab/imgui/              # immediate: main, panel, canvas, texture
+                   │  jank-imgui additions (project-local, upstreamable)
+                   ├─ ext/jank-imgui/               # overlay units, harness, upstream.edn
+                   ├─ bench/cvlab/bench.jank        # bb bench: Mat vs QImage handles
+                   ├─ test/cvlab/**                 # offscreen / headless, no camera needed
+                   ├─ docs/adr/                     # architecture decisions
+                   └─ bb.edn, bb/                   # tasks and build logic (Babashka only)
 ```
 
 Only `opencv2/core.hpp` (for `cv::Mat`) is visible to ClojureNative; imgproc
@@ -49,14 +59,20 @@ The shell follows ClojureNative's nixpkgs revision for Qt, OpenCV and Mesa.
 Run `bb` tasks inside the shell, or use `nix develop -c` for one command:
 
 ```sh
-nix develop -c bb dev qt             # JIT + nREPL (.nrepl-port), test pattern
-nix develop -c bb dev qt --camera 0  # or --file clip.avi (loops)
+nix develop -c bb dev qt             # Qt: JIT + nREPL (.nrepl-port), test pattern
+nix develop -c bb dev imgui          # ImGui: the same, shell on the main thread
+nix develop -c bb dev qt --camera 0  # or --file clip.avi (loops); same for imgui
 nix develop -c bb run qt.main        # AOT binary target/qt.main (no nREPL)
-nix develop -c bb test               # all tests (or bb test core / bb test qt)
+nix develop -c bb run imgui.main     # AOT binary target/imgui.main
+nix develop -c bb test               # all tests (or core / qt / imgui / names)
 nix develop -c bb check:boundary     # toolkit isolation; runs first in bb test
 nix develop -c bb test:bb            # build tooling tests
+nix develop -c bb overlay:test       # jank-imgui overlay checks and tests
 nix develop -c bb bench 100          # AOT benchmark
 ```
+
+The ImGui shell needs `../jank-imgui` (or `JANK_IMGUI_SRC`); the Qt shell needs
+`../cljn-qt` (or `CLJN_QT_SRC`). Neither needs the other.
 
 To work on the compiler locally, use a checkout with initialized submodules:
 
@@ -67,11 +83,11 @@ nix develop --override-input jank 'git+file:../clojurenative?submodules=1' --no-
 This leaves `flake.lock` unchanged. Run `bb clean` when switching compilers
 to avoid reusing old AOT binaries.
 
-### ImGui dependency smoke test
+### ImGui dependency and upstream example
 
-For this example only, check out [jank-imgui](https://github.com/kylc/jank-imgui)
-next to this repository (tested at `424e641`), or set `JANK_IMGUI_SRC` to its
-`src` directory. No cljn-qt checkout is needed for the example.
+Check out [jank-imgui](https://github.com/kylc/jank-imgui) next to this
+repository (tested at `424e641`), or set `JANK_IMGUI_SRC` to its `src`
+directory. Dear ImGui itself is pinned and built by `bb imgui:deps`.
 
 ```sh
 nix develop -c bb imgui:deps         # build pinned Dear ImGui + GLFW/OpenGL2 backends
@@ -83,33 +99,61 @@ The first build fetches Dear ImGui from GitHub unless the pinned commit is
 available at `../commons/imgui-sys/lib/imgui`. `bb clean` keeps the dependency
 cache. Launching requires a display with OpenGL support.
 
-### From the REPL (`bb dev qt`)
+### From the REPL (`bb dev qt`, `bb dev imgui`)
 
-See `examples/repl_demo.jank` for a tour. In short:
+See `examples/repl_demo.jank` for a tour; the pipeline and engine forms are the
+same in both shells. In short:
 
 ```clojure
 (in-ns 'cvlab.engine)
-(require '[cljn-qt.core :as qt] '[cvlab.pipeline :as p])
+(require '[cvlab.pipeline :as p])
 (swap! p/pipeline assoc-in [1 :k] 15)  ; the next frame and the panel follow
 (p/add-step! :threshold)
 (p/set-step! :gray (fn [img _] ...))   ; redefine a step (defmethod doesn't work over nREPL)
 (start! {:kind :file :path "target/window-test.avi"})
-(qt/gui snapshot!)                     ; => "snapshots/cvlab-20261218-....png"
 @state                                 ; {:worker :spec :frames :fps :proc-ms :error}
 ```
+
+Snapshots touch the UI, so they go through the shell's own thread rule:
+`(cljn-qt.core/gui snapshot!)` in Qt, `(cvlab.imgui.main/ui! snapshot!)` in
+ImGui (both return the saved path).
 
 `process` runs on the worker thread (don't touch widgets in it). It gets a
 frame handle and returns one. If it returns a new handle,
 the loop releases the input. Release any intermediates yourself, as above:
 frames are about 1 MB each and the finalizer runs too late at 30 fps.
 
+## Retained and immediate, side by side
+
+The shells share `cvlab.engine`, `cvlab.pipeline`, `cvlab.scene`,
+`cvlab.layout` and `cvlab.view-model`; only the toolkit code differs.
+[ADR](docs/adr/2026-12-19-gui-shells-and-shared-core.md) has the reasoning.
+
+| Concern | Qt shell (retained) | ImGui shell (immediate) |
+|---|---|---|
+| New frame from the worker | `notify!` → `qt/later!` → `engine/take-latest!` → `canvas/update!` ([`qt/main`](src/cvlab/qt/main.jank) `refresh!`) | `notify!` → `backend/wake!`; each frame starts with `(engine/take-latest!)` ([`imgui/main`](src/cvlab/imgui/main.jank) `root`) |
+| Status line | `add-watch` on `engine/state` → `qt/set! :text` (`status-changed!`) | `(ui/text (vm/status-text …))` every frame |
+| Panel | `ui/mount!` with `:watch [p/pipeline]`, keyed nodes, memoized handlers ([`qt/panel`](src/cvlab/qt/panel.jank)) | `doseq` over `(vm/panel-model …)`, `:on-change` fires in the same call ([`imgui/panel`](src/cvlab/imgui/panel.jank)) |
+| Image display | zero-copy `QImage` view over the Mat buffer ([`qt/canvas`](src/cvlab/qt/canvas.jank)) | upload to one GL texture per new frame, then draw-list `image` ([`imgui/texture`](src/cvlab/imgui/texture.jank), [`imgui/canvas`](src/cvlab/imgui/canvas.jank)) |
+| REPL `swap!` on the pipeline | reaches widgets through the watch | visible on the next frame, no wiring |
+| Widget identity | object names / keys (`step-<k>-on`) | ID stack (`with-id k`) |
+| State only the UI holds | widget properties (combo index, slider positions) | none: the add combo's choice is a shell atom |
+| Threading from the REPL | `qt/gui` | `main/ui!` (runs at the start of the next frame) |
+| Tests | offscreen widgets, `QWidget::grab` | bare ImGui context, simulated input, draw-list vertex counts |
+
+jank-imgui lacks some things this app needs (`:on-change`, scoped ids, combo
+over items, draw-list primitives, textures, cross-thread wake-up). They live in
+[`ext/jank-imgui/`](ext/jank-imgui/README.md) as additive, upstreamable units
+and are not submitted upstream yet.
+
 ## Overlays and face detection
 
 ![face overlay](docs/img/faces.png)
 
-The view is `cvlab.qt.canvas`, a paint widget with `:image` and `:text` next to
-`:polyline` (see `docs/paint-image.md`). One command list draws the frame and
-the overlays; `cvlab.scene/fit` maps frame pixels to widget pixels. Pipeline ops
+Both canvases draw one scene (`cvlab.scene`): a command list with `:image`,
+`:polyline` and `:text`. The Qt view is `cvlab.qt.canvas`, a paint widget (see
+`docs/paint-image.md`); the ImGui view is `cvlab.imgui.canvas` on the window
+draw list. One command list draws the frame and the overlays; `cvlab.scene/fit` maps frame pixels to widget pixels. Pipeline ops
 can `annotate`: the `:faces` op runs a Haar cascade (`cvlab.vision/detect-faces`,
 inside `libcvlab.so`, on a copy shrunk to 320 px) and returns rects as plain
 maps, which the window turns into boxes and labels. It is off by default and is
@@ -158,5 +202,10 @@ handles leak in any variant. Not compared with Python/PySide yet.
   equivalent Python/PySide script (plan open question 3). `bb bench` covers
   per-frame cost only.
 - `bb test core` runs pipeline, engine, scene and view-model tests without
-  cljn-qt. `bb test qt` runs spike, panel, window, canvas and detect offscreen.
-  The benchmark is separate.
+  either toolkit. `bb test qt` runs spike, panel, window, canvas and detect
+  offscreen. `bb test imgui` runs the ImGui panel, canvas and window tests
+  headless (a bare ImGui context, no GLFW or OpenGL). The benchmark is separate.
+- `bb dev imgui` sets `GALLIUM_DRIVER=softpipe`: Mesa's llvmpipe loads a second
+  LLVM into the JIT process and crashes it. AOT binaries are not affected.
+- The ImGui shell opens a GLFW window, so it needs a display with OpenGL; under
+  Xvfb the flake sets up Mesa (`CVLAB_MESA_LIB`).

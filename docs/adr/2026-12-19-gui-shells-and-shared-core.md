@@ -1,7 +1,7 @@
 # ADR: Two GUI shells (Qt retained, ImGui immediate) over one toolkit-free core
 
 - Date: 2026-12-19
-- Status: Accepted, not implemented
+- Status: Accepted, implemented
 - Related: all other ADRs in this directory (see [README](README.md))
 
 ## Context
@@ -149,4 +149,17 @@ A shell must not hard-code any of these.
 
 ## Implementation notes
 
-(Fill in while implementing.)
+All steps are done except the upstream PR drafts (step 8).
+
+- Steps 0-6 landed as the epic `cljn-cv-lab-qe8`: Babashka tasks, ClojureNative
+  pinned (now via a plain Nix flake, not devenv), Mat ownership separated from
+  the Qt bridge, shared `engine`/`scene`/`view-model`/`layout`/`cli`, the
+  boundary check, the pinned ImGui build, the overlay and the ImGui shell. Each
+  has its own ADR with the deviations found by compiling.
+- The comparison table above is in the README, with links to the functions.
+  The README shows one real-window screenshot per shell (`docs/img/qt.png`,
+  `docs/img/imgui.png`, captured under Xvfb from the AOT binaries; same layout).
+- `examples/repl_demo.jank`: all 21 forms evaluate against both `bb dev qt`
+  and `bb dev imgui` over nREPL (with the namespace sent per eval, as editors
+  do). Only the UI-thread hop differs: `qt/gui` vs `main/ui!`.
+- Entry points: `bb dev qt|imgui`, `bb run qt.main|imgui.main`.
