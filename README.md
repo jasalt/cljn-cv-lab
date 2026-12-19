@@ -96,6 +96,31 @@ nix develop --override-input jank 'git+file:../clojurenative?submodules=1' --no-
 This leaves `flake.lock` unchanged. Run `bb clean` when switching compilers
 to avoid reusing old AOT binaries.
 
+### NixOS workaround: ImGui fails to get an EGL display
+
+On NixOS with Wayland and Mesa, if `bb run imgui.main` reports
+`EGL: Failed to get EGL display: Success` and segfaults, try the flake's
+Mesa driver for this launch only:
+
+```bash
+nix develop -c bash -c '
+  export __EGL_VENDOR_LIBRARY_FILENAMES="$CVLAB_MESA_LIB/../share/glvnd/egl_vendor.d/50_mesa.json"
+  bb run imgui.main
+'
+```
+
+GLVND normally reads the host's EGL vendor manifest under
+`/run/opengl-driver/share/glvnd/egl_vendor.d/`. Its absolute driver path
+bypasses `LD_LIBRARY_PATH`. On the affected machine, host Mesa 26.2.4's
+`libgallium` required `GLIBC_2.43`, but the application had loaded `libm.so.6`
+from glibc 2.42. Selecting the flake's Mesa 26.2.2 manifest avoids that
+mismatch. To check for this failure, run `nix develop -c env LD_DEBUG=versions bb run imgui.main 2>&1 | grep 'version lookup error'`.
+
+The pinned `jank-imgui` backend continues after window creation fails,
+leading to the swap-interval error and crash. The separate `GLFW library is
+not initialized` warning can still appear on a successful launch: the engine
+can post a wake-up before GLFW starts.
+
 ### ImGui dependency and upstream example
 
 jank-imgui and Dear ImGui come from the flake inputs. `bb imgui:deps` builds
