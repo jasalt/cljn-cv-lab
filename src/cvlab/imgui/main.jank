@@ -19,11 +19,29 @@
             [imgui.backend.glfw-opengl2 :as backend]
             [imgui.staging.backend.glfw-opengl2 :as bx]
             [imgui.staging.ui :as uix]
-            [imgui.ui :as ui]))
+            [imgui.ui :as ui])
+  (:include "imgui_internal.h"))
+
+(cpp/raw "namespace cvlab_imgui {
+inline ImGuiErrorRecoveryState frame_checkpoint() {
+  ImGuiErrorRecoveryState state;
+  ImGui::ErrorRecoveryStoreState(&state);
+  return state;
+}
+inline void recover_frame(ImGuiErrorRecoveryState const &state) {
+  auto &io = ImGui::GetIO();
+  bool const previous = io.ConfigErrorRecoveryEnableAssert;
+  io.ConfigErrorRecoveryEnableAssert = false;
+  ImGui::ErrorRecoveryTryToRecoverState(&state);
+  io.ConfigErrorRecoveryEnableAssert = previous;
+}
+}")
 
 (defonce ^:private ui-queue (atom []))
 
 (defonce ^:private files (atom []))
+
+(defonce frame-error (atom nil))
 
 (defn ui!
   "Run `f` on the UI thread at the start of the next frame. Returns a promise
@@ -58,7 +76,7 @@
   ;; on the GPU. Everything else is read from the atoms below.
   (when (engine/take-latest!)
     (texture/sync! (:frame @engine/current)))
-  (let [state @engine/state
+  (let [state (cond-> @engine/state @frame-error (assoc :error @frame-error))
         current @engine/current
         [w h] (ui/display-size)
         side-w (:width layout/side)
@@ -78,6 +96,20 @@
       (ui/with-child {:name "side" :size [side-w 0]}
         (panel/draw!)))))
 
+(defn frame!
+  "Run the live root var and repair ImGui scopes if it throws."
+  []
+  (let [checkpoint (cpp/cvlab_imgui.frame_checkpoint)]
+    (try
+      (errors/translate #'root {:phase :imgui-frame})
+      (reset! frame-error nil)
+      (catch cpp/jank.runtime.object_ref e
+        (cpp/cvlab_imgui.recover_frame checkpoint)
+        (let [message (or (ex-message e) (pr-str e))]
+          (when-not (= message @frame-error)
+            (binding [*out* *err*] (println "ImGui frame:" message)))
+          (reset! frame-error message))))))
+
 (defn open!
   "Open the window for `spec` and block until it is closed."
   [spec]
@@ -85,11 +117,11 @@
   (engine/set-notify! bx/wake!)
   (engine/start! spec)
   (try
-    ;; `#'root`: redefining root, panel/draw! or canvas/draw! applies next frame.
+    (reset! frame-error nil)
     (backend/run {:name (:title layout/window)
                   :width (:width layout/window) :height (:height layout/window)
                   :idle-frame-rate 10}
-                 #'root)
+                 frame!)
     (finally
       ;; The window and GL context are gone; the texture went with them.
       (texture/forget!)

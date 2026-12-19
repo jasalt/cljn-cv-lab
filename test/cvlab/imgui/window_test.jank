@@ -4,6 +4,7 @@
    GL upload replaced by a fake that records the frame and names a fake texture."
   (:require [cvlab.engine :as engine]
             [cvlab.imgui.main :as main]
+            [cvlab.imgui.panel :as panel]
             [cvlab.imgui.texture :as texture]
             [cvlab.vision :as cv]
             [imgui-overlay.harness :as h]))
@@ -15,7 +16,7 @@
 (defonce uploads (atom 0))
 (defonce probes (atom {}))
 
-(defn- frame! [] (h/bare-frame main/root))
+(defn- frame! [] (h/bare-frame main/frame!))
 
 (defn- until! [label ready?]
   (loop [left 500]
@@ -71,6 +72,22 @@
       (let [result (main/ui! (fn [] (throw (ex-info "boom" {}))))]
         (frame!)
         (check "ui! delivers the exception" (= "boom" (when (realized? result) (ex-message @result)))))
+
+      (let [missing (atom nil)
+            result (main/ui! (fn [] (@missing 1)))]
+        (frame!)
+        (check "ui! delivers runtime errors" (re-find #"Invalid call" (str (ex-message @result)))))
+
+      (let [draw panel/draw!]
+        (try
+          (intern 'cvlab.imgui.panel 'draw! (fn [] (throw (ex-info "broken panel" {}))))
+          (frame!)
+          (check "frame error recorded" (= "broken panel" @main/frame-error))
+          (finally (intern 'cvlab.imgui.panel 'draw! draw)))
+        (frame!)
+        (check "next frame renders" (= 1 (h/texture-commands fake-texture)))
+        (check "frame error shown after recovery" (re-find #"broken panel" (str (:text (get @probes "status")))))
+        (check "frame error cleared" (nil? @main/frame-error)))
 
       ;; an error from the engine shows in the status line
       (engine/start! {:kind :file :path "target/missing-imgui-video.avi"})
