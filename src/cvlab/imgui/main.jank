@@ -22,20 +22,6 @@
             [imgui.ui :as ui])
   (:include "imgui_internal.h"))
 
-(cpp/raw "namespace cvlab_imgui {
-inline ImGuiErrorRecoveryState frame_checkpoint() {
-  ImGuiErrorRecoveryState state;
-  ImGui::ErrorRecoveryStoreState(&state);
-  return state;
-}
-inline void recover_frame(ImGuiErrorRecoveryState const &state) {
-  auto &io = ImGui::GetIO();
-  bool const previous = io.ConfigErrorRecoveryEnableAssert;
-  io.ConfigErrorRecoveryEnableAssert = false;
-  ImGui::ErrorRecoveryTryToRecoverState(&state);
-  io.ConfigErrorRecoveryEnableAssert = previous;
-}
-}")
 
 (defonce ^:private ui-queue (atom []))
 
@@ -99,12 +85,18 @@ inline void recover_frame(ImGuiErrorRecoveryState const &state) {
 (defn frame!
   "Run the live root var and repair ImGui scopes if it throws."
   []
-  (let [checkpoint (cpp/cvlab_imgui.frame_checkpoint)]
+  (let [checkpoint (cpp/ImGuiErrorRecoveryState.)]
+    (cpp/ImGui.ErrorRecoveryStoreState (cpp/& checkpoint))
     (try
       (errors/translate #'root {:phase :imgui-frame})
       (reset! frame-error nil)
       (catch cpp/jank.runtime.object_ref e
-        (cpp/cvlab_imgui.recover_frame checkpoint)
+        ;; Recover with assertions off, then restore the user's setting.
+        (let [io (cpp/ImGui.GetIO)
+              previous (cpp/bool (.-ConfigErrorRecoveryEnableAssert io))]
+          (cpp/= (.-ConfigErrorRecoveryEnableAssert io) false)
+          (cpp/ImGui.ErrorRecoveryTryToRecoverState (cpp/& checkpoint))
+          (cpp/= (.-ConfigErrorRecoveryEnableAssert io) previous))
         (let [message (or (ex-message e) (pr-str e))]
           (when-not (= message @frame-error)
             (binding [*out* *err*] (println "ImGui frame:" message)))
