@@ -21,8 +21,10 @@
     (when (and (fs/exists? cache)
                (or (and (#{:imgui :imgui-overlay} flavour)
                         (env/stale? cache "target/deps/imgui/stamp.edn"))
-                   (env/stale? cache (mapcat #(fs/glob % "**.hpp")
-                                              (conj (env/module-path target) "native")))))
+                   ;; Cached objects bind to symbols in the native libraries.
+                   (env/stale? cache (concat (fs/glob "target" "libcvlab*.so")
+                                             (mapcat #(fs/glob % "**.hpp")
+                                                     (conj (env/module-path target) "native"))))))
       (fs/delete-tree cache))
     (fs/delete-tree tmp)
     (fs/create-dirs tmp)
