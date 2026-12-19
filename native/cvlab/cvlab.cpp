@@ -23,6 +23,12 @@
 #include <string>
 #include <unordered_map>
 
+#ifdef __APPLE__
+// mac_camera.mm: built-in cameras first, so camera 0 is the machine's own
+// rather than whatever uniqueID sorting puts first.
+int cvlab_camera_remap(int index);
+#endif
+
 namespace cvlab
 {
   namespace
@@ -117,17 +123,28 @@ namespace cvlab
     // V4L2 reads fail transiently (select timeout, DQBUF EAGAIN, a dropped USB
     // frame) and a device can wedge until reopened. Retry once, then reopen.
     // V4L2 exists only on Linux; macOS captures through AVFoundation.
+    inline cv::VideoCaptureAPIs cvlab_camera_backend()
+    {
 #ifdef __APPLE__
-    inline cv::VideoCaptureAPIs cvlab_camera_backend() { return cv::CAP_AVFOUNDATION; }
+      return cv::CAP_AVFOUNDATION;
 #else
-    inline cv::VideoCaptureAPIs cvlab_camera_backend() { return cv::CAP_V4L2; }
+      return cv::CAP_V4L2;
 #endif
+    }
 
     struct camera_source : source
     {
       int index;
       cv::VideoCapture cap;
+#ifdef __APPLE__
+      int device; // remapped AVFoundation index
+      camera_source(int index, int device, cv::VideoCapture c)
+        : index{ index }, device{ device }, cap{ std::move(c) } {}
+      int opencv_index() const { return device; }
+#else
       camera_source(int index, cv::VideoCapture c) : index{ index }, cap{ std::move(c) } {}
+      int opencv_index() const { return index; }
+#endif
       bool read_once(cv::Mat &out) { return cap.isOpened() && cap.read(out) && !out.empty(); }
       bool read(cv::Mat &out) override
       {
@@ -136,7 +153,7 @@ namespace cvlab
           return true;
         }
         cap.release();
-        cap.open(index, cvlab_camera_backend());
+        cap.open(opencv_index(), cvlab_camera_backend());
         return read_once(out);
       }
     };
@@ -176,12 +193,25 @@ namespace cvlab
 
   long long open_camera(int index)
   {
+#ifdef __APPLE__
+    int const device{ cvlab_camera_remap(index) };
+    if(device < 0)
+    {
+      throw std::runtime_error{ "cvlab: camera " + std::to_string(index) + " not available" };
+    }
+    cv::VideoCapture c{ device, cvlab_camera_backend() };
+#else
     cv::VideoCapture c{ index, cvlab_camera_backend() };
+#endif
     if(!c.isOpened())
     {
       throw std::runtime_error{ "cvlab: camera " + std::to_string(index) + " not available" };
     }
+#ifdef __APPLE__
+    return add(std::make_shared<camera_source>(index, device, std::move(c)));
+#else
     return add(std::make_shared<camera_source>(index, std::move(c)));
+#endif
   }
 
   long long open_file(std::string const &p)

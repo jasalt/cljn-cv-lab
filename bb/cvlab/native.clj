@@ -19,6 +19,28 @@
       (apply p/shell args)
       (spit stamp inputs))))
 
+(defn- macos? [] (str/starts-with? (System/getProperty "os.name") "Mac"))
+
+(defn- compile-object!
+  "macOS only: compile an Objective-C++ source into an object for libcvlab."
+  [obj source]
+  (let [args [(or (System/getenv "CXX") "clang++") "-std=c++20" "-O2" "-fPIC" "-c"
+              "-Wno-deprecated-declarations" source "-o" obj]
+        stamp (str obj ".inputs")
+        inputs (env/fingerprint args [source])]
+    (when-not (and (fs/exists? obj) (fs/exists? stamp) (= inputs (slurp stamp)))
+      (println "building" obj)
+      (fs/delete-if-exists stamp)
+      (apply p/shell args)
+      (spit stamp inputs))))
+
+(defn- mac-camera-flags
+  "Camera index remapping needs AVFoundation; build it into libcvlab."
+  []
+  (when (macos?)
+    (compile-object! "target/mac_camera.o" "native/cvlab/mac_camera.mm")
+    ["target/mac_camera.o" "-framework" "AVFoundation" "-framework" "Foundation"]))
+
 (defn- cascades-flag
   "Bake in OpenCV's cascade directory so the binary works outside `nix develop`."
   []
@@ -29,8 +51,10 @@
 (defn build! [flavour]
   (env/check!)
   (fs/create-dirs "target")
-  (compile! (str "target/" (env/lib-name "cvlab")) "native/cvlab/cvlab.cpp" []
-            (concat ["-lopencv_imgproc" "-lopencv_videoio" "-lopencv_objdetect" "-lopencv_imgcodecs"]
+  (compile! (str "target/" (env/lib-name "cvlab")) "native/cvlab/cvlab.cpp"
+            (when (macos?) ["native/cvlab/mac_camera.mm"])
+            (concat (mac-camera-flags)
+                    ["-lopencv_imgproc" "-lopencv_videoio" "-lopencv_objdetect" "-lopencv_imgcodecs"]
                     (cascades-flag)))
   (when (= :qt flavour)
     (compile! (str "target/" (env/lib-name "cvlab_qt")) "native/cvlab/qt_bridge.cpp"
