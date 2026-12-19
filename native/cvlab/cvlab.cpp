@@ -116,6 +116,13 @@ namespace cvlab
 
     // V4L2 reads fail transiently (select timeout, DQBUF EAGAIN, a dropped USB
     // frame) and a device can wedge until reopened. Retry once, then reopen.
+    // V4L2 exists only on Linux; macOS captures through AVFoundation.
+#ifdef __APPLE__
+    inline cv::VideoCaptureAPIs cvlab_camera_backend() { return cv::CAP_AVFOUNDATION; }
+#else
+    inline cv::VideoCaptureAPIs cvlab_camera_backend() { return cv::CAP_V4L2; }
+#endif
+
     struct camera_source : source
     {
       int index;
@@ -129,7 +136,7 @@ namespace cvlab
           return true;
         }
         cap.release();
-        cap.open(index, cv::CAP_V4L2);
+        cap.open(index, cvlab_camera_backend());
         return read_once(out);
       }
     };
@@ -169,7 +176,7 @@ namespace cvlab
 
   long long open_camera(int index)
   {
-    cv::VideoCapture c{ index, cv::CAP_V4L2 };
+    cv::VideoCapture c{ index, cvlab_camera_backend() };
     if(!c.isOpened())
     {
       throw std::runtime_error{ "cvlab: camera " + std::to_string(index) + " not available" };
