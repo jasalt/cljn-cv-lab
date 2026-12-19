@@ -29,6 +29,13 @@
       (until! "fps" #(pos? (:fps @engine/state)))
       (check "frames" (pos? (:frames @engine/state)))
       (check "snapshot" (re-find #"\.png$" (engine/snapshot! "target/snapshots")))
+      (let [n (:frames @engine/state)
+            saved (future (dotimes [_ 20]
+                            (check "background snapshot" (engine/snapshot! "target/snapshots")))
+                          true)]
+        (until! "frames advance during background snapshots"
+                #(and (> (:frames @engine/state) (+ n 2)) (realized? saved)))
+        (check "all background snapshots succeed" @saved))
       (intern 'cvlab.engine 'process (fn [m] (cv/gray m)))
       (until! "gray" #(= 1 (cv/channels (:frame @engine/current))))
       (intern 'cvlab.engine 'process (fn [_] (throw (ex-info "boom" {}))))

@@ -28,7 +28,8 @@ cancel flag and a wake-up hook do the job.
   touches `current`.
 - **UI thread**: the Qt GUI thread, or the GLFW main thread. It owns
   `current`, the result on screen. Only it calls `take-latest!`,
-  `drop-current!` and `snapshot!`, and only it reads `current` for drawing.
+  `drop-current!`, and only it reads `current` for drawing. `snapshot!`
+  can run on any thread: it retains an independent handle before saving.
 - `state` is an atom that both threads `swap!`.
 
 ### Public API
@@ -65,7 +66,7 @@ cancel flag and a wake-up hook do the job.
   [])
 
 (defn drop-current! "UI thread. Release and clear `current`." [])
-(defn snapshot!     "UI thread. Save (:frame @current) as PNG in dir (default \"snapshots\"); path or nil." ([]) ([dir]))
+(defn snapshot!     "Save (:frame @current) as PNG in dir (default \"snapshots\"); path or nil." ([]) ([dir]))
 (defn shutdown!     "stop! then drop-current!. Call after the UI loop has ended." [])
 ```
 

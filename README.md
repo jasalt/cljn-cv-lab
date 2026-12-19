@@ -114,9 +114,8 @@ same in both shells. In short:
 @state                                 ; {:worker :spec :frames :fps :proc-ms :error}
 ```
 
-Snapshots touch the UI, so they go through the shell's own thread rule:
-`(cljn-qt.core/gui snapshot!)` in Qt, `(cvlab.imgui.main/ui! snapshot!)` in
-ImGui (both return the saved path).
+Call `(snapshot!)` directly from either REPL. It saves the displayed frame
+and returns the path; widget access still needs the shell's UI thread.
 
 `process` runs on the worker thread (don't touch widgets in it). It gets a
 frame handle and returns one. If it returns a new handle,

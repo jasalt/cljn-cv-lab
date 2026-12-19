@@ -156,15 +156,20 @@
       :else changed?)))
 
 (defn snapshot!
-  "Save the frame on screen (without overlays) as a PNG in dir (default
-   \"snapshots\"). Returns the path, or nil when no frame has been shown yet."
+  "Save a frame from the screen (without overlays) as a PNG in dir (default
+   \"snapshots\"). Safe to call from the REPL. Returns the path, or nil if no
+   frame is available."
   ([] (snapshot! "snapshots"))
   ([dir]
-   (if-let [f (:frame @current)]
-     (let [path (cv/snapshot-path dir)]
-       (when-not (cv/save! f path) (throw (ex-info "snapshot failed" {:path path})))
-       (swap! state assoc :last-snapshot path)
-       path)
+   (if-let [f (loop []
+                (when-let [frame (:frame @current)]
+                  (if-let [retained (cv/retain frame)] retained (recur))))]
+     (try
+       (let [path (cv/snapshot-path dir)]
+         (when-not (cv/save! f path) (throw (ex-info "snapshot failed" {:path path})))
+         (swap! state assoc :last-snapshot path)
+         path)
+       (finally (cv/release! f)))
      (do (swap! state assoc :error "no frame to save yet") (notify!) nil))))
 
 (defn shutdown! []

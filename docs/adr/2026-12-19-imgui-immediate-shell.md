@@ -67,8 +67,7 @@ plus the core.
 - **Source combo:**
   `(uix/combo {:label "##source" :items (vm/source-items files) :value (:spec st) :on-change engine/start!})`.
 - **Snapshot:** `(ui/button {:label (:snapshot layout/text) :on-click #(engine/snapshot!)})`.
-  `snapshot!` is UI-thread only, and the button handler runs on the UI
-  thread.
+  The button handler runs on the UI thread; `snapshot!` also works from the REPL.
 - **Window size:** `backend/run {:name … :width 1080 :height 640}` from
   `layout/window`.
 
@@ -138,7 +137,7 @@ Mat it was last uploaded from, so `sync!` is a no-op for the same handle.
   Atom changes (`swap! p/pipeline …`, `engine/start!`) are safe and show on
   the next frame, because `root` reads atoms every frame. That's the
   showcase.
-- For UI-thread-only actions from the REPL (`engine/snapshot!`), use
+- For UI-thread-only actions from the REPL, use
   `cvlab.imgui.main/ui!`: `(ui! f)` queues f and calls `bx/wake!`, and
   `drain-ui-queue!` runs the queue at frame start. It returns a promise of
   the result.

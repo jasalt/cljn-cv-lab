@@ -64,6 +64,11 @@
 
 (defn released? [x] (native #(cpp/cvlab.released x) {:op :released?}))
 
+(defn retain
+  "Return an independently releasable handle to the same pixels, or nil if released."
+  [m]
+  (native #(cpp/cvlab.retain m) {:op :retain}))
+
 (defn size [m] (native #(hash-map :width (cpp/cvlab.mat_width m) :height (cpp/cvlab.mat_height m)) {:op :size}))
 
 (defn channels [m] (native #(cpp/cvlab.mat_channels m) {:op :channels}))

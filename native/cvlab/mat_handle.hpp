@@ -90,6 +90,14 @@ namespace jank::runtime
 
 namespace cvlab
 {
+  // Take an independent handle without copying pixels. Release may win the race.
+  inline jank::runtime::object_ref retain(jank::runtime::object_ref o)
+  {
+    auto value{ handle::load(o) };
+    if(value) return handle::own(*value);
+    return jank::runtime::jank_nil;
+  }
+
   inline bool is_mat(jank::runtime::object_ref o) { return handle::holder_of(o) != nullptr; }
   inline bool release(jank::runtime::object_ref o) { return handle::release(o); }
   inline bool released(jank::runtime::object_ref o) { return !handle::load(o); }

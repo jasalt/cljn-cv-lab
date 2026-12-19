@@ -46,15 +46,6 @@
 ;; 7. Health: no frame handles pile up, and the loop keeps its frame rate.
 [(cv/live-count) (cv/open-count) (:fps @state) (:error @state)]
 
-;; 8. Touching the UI from the REPL. nREPL evaluates on its own thread, and
-;; both toolkits want their own. Atoms (sections 1-7) are always safe; for
-;; anything that snapshots or reads widgets, hop to the UI thread.
-;;
-;; Qt (bb dev qt):
-(require '[cljn-qt.core :as qt])
-(qt/gui snapshot!)                              ; => "snapshots/cvlab-....png"
-;;
-;; ImGui (bb dev imgui): the work runs at the start of the next frame, and ui!
-;; returns a promise of the result.
-(require '[cvlab.imgui.main :as imgui-main])
-@(imgui-main/ui! snapshot!)                     ; => "snapshots/cvlab-....png"
+;; 8. Save the frame from either shell's REPL. Taking a snapshot retains
+;; the frame independently; direct widget access still needs the UI thread.
+(snapshot!)                                     ; => "snapshots/cvlab-....png"
