@@ -15,6 +15,11 @@
         dw (* iw s) dh (* ih s)]
     {:scale s :x (/ (- w dw) 2.0) :y (/ (- h dh) 2.0) :width dw :height dh}))
 
+(defn background
+  "The last background command's color, or the renderer's default."
+  [commands default]
+  (reduce (fn [color [op value]] (if (= op :background) value color)) default commands))
+
 (defn image-rect [[_ m opts] w h]
   (if (= :stretch (:fit opts))
     {:x 0.0 :y 0.0 :width (double w) :height (double h)}

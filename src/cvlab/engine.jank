@@ -14,11 +14,13 @@
   ;; :fps     shown frames per second, updated twice a second
   ;; :proc-ms moving average of pipeline time per frame, measured on the worker
   ;; :error   last error message or nil  :last-snapshot  path or nil
-  (atom {:worker nil :generation 0 :active 0 :spec nil :frames 0 :fps 0.0 :proc-ms 0.0 :error nil :last-snapshot nil}))
+  ;; :drop?   the UI must discard the displayed frame after worker failure
+  (atom {:worker nil :generation 0 :active 0 :spec nil :frames 0 :fps 0.0
+         :proc-ms 0.0 :error nil :last-snapshot nil :drop? false}))
 
 (defonce current
   ;; {:frame Mat-handle :shapes [...]} on screen, GUI thread only. The canvas
-  ;; draws it and snapshot! saves it; it is released when replaced.
+  ;; draws it; snapshot! retains a separate handle before saving on any thread.
   (atom nil))
 
 (defn process

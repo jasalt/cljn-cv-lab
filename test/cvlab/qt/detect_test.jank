@@ -1,7 +1,7 @@
 (ns cvlab.qt.detect-test
   "Step 5: Haar face detection as a pipeline step. Detection results are plain
    maps in frame pixels; the window draws them as canvas commands. Needs
-   target/fixtures/lena.jpg (scripts/fetch-fixtures.sh); without it the
+   target/fixtures/lena.jpg (bb fixtures); without it the
    photo checks are skipped and say so."
   (:require [cljn-qt.core :as qt]
             [cljn-qt.resource :as r]
@@ -77,7 +77,7 @@ inline bool save(long long id, QString const &path) { return jqt::widget(id)->gr
           (finally (cv/release! gray) (cv/release! frame))))
       (finally (cv/close! source))))
   (if-not (cpp/cvlab_detect_test.exists photo)
-    (do (println "detect-test: no" photo "- photo checks skipped (scripts/fetch-fixtures.sh)")
+    (do (println "detect-test: no" photo "- photo checks skipped (bb fixtures)")
         (finish))
     (let [base (+ (cv/live-count) (r/live-count))
           img (r/load-image photo)

@@ -39,8 +39,7 @@
                    (catch cpp/jank.runtime.object_ref e
                      (reset! last-error (or (ex-message e) "invalid scene"))
                      nil))
-        background (or (last (keep (fn [[op c]] (when (= :background op) c)) valid))
-                       (:canvas-bg layout/colors))]
+        background (scene/background valid (:canvas-bg layout/colors))]
     (ui/dummy [w h])
     (draw/with-clip-rect origin [(+ ox w) (+ oy h)]
       (draw/rect-filled origin [(+ ox w) (+ oy h)] background)

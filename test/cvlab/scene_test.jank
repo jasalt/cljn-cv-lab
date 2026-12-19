@@ -13,6 +13,9 @@
 (defn -main [& _]
   (check "colors" (= [[255 0 170] [18 171 239] nil nil]
                      (mapv scene/parse-color ["#F0a" "#12abEF" "red" "#abcd"])))
+  (check "default background" (= "#000" (scene/background [] "#000")))
+  (check "last background wins"
+         (= "#fff" (scene/background [[:background "#abc"] [:image nil] [:background "#fff"]] "#000")))
   (check "empty canvas" (zero? (:width (scene/fit 40 30 0 0))))
   (let [f (scene/fit 640 480 800 400)]
     (check "fit: height limits, centred" (and (near? 400.0 (:height f)) (near? 533.333 (:width f)) (near? 0.8333 (:scale f))

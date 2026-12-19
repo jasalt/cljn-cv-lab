@@ -44,8 +44,7 @@ inline void text(jank::runtime::object_ref c, double size, double x, double y, Q
 }")
 
 (defn- draw! [cmds w h]
-  (cpp/jqt_paint.fill (or (last (keep (fn [[op c]] (when (= :background op) c)) cmds))
-                          (:canvas-bg layout/colors)))
+  (cpp/jqt_paint.fill (scene/background cmds (:canvas-bg layout/colors)))
   (doseq [[op a b c d :as cmd] cmds]
     (case op
       :image (let [t (scene/image-rect cmd w h)]
