@@ -1,6 +1,7 @@
 (ns imgui-overlay.overlay-test
   (:require [imgui.ui :as ui]
             [imgui.staging.ui :as uix]
+            [imgui.draw :as draw]
             [imgui-overlay.harness :as h]))
 
 (defonce failures (atom []))
@@ -91,12 +92,38 @@
       (h/click! [x (+ y 40)] f)
       (check "combo on-change fires once with the picked value" (= [:b] @seen)))))
 
+(defn- vertices-of [f]
+  (h/frame f)
+  (h/vertices))
+
+(defn draw-unit []
+  (let [base (vertices-of (fn [] nil))]
+    (doseq [[label f]
+            {"line"        #(draw/line [10 10] [100 50] "#fff" 2)
+             "rect"        #(draw/rect [10 10] [100 50] "#f00" {:rounding 4})
+             "rect-filled" #(draw/rect-filled [10 10] [100 50] [0.0 1.0 0.0 0.5])
+             "polyline"    #(draw/polyline [[10 10] [50 80] [90 20]] "#0af" {:closed? true})
+             "text"        #(draw/text [20 20] "#fff" "hello" {:size 20})
+             "image"       #(draw/image 1 [10 10] [90 90])}]
+      (check (str "draw " label " adds vertices") (> (vertices-of f) base))))
+  (check "polyline with one point draws nothing"
+         (= (vertices-of (fn [] nil)) (vertices-of #(draw/polyline [[1 1]] "#fff"))))
+  (check "color forms" (= [0xff0000ff 0xff112233 0x80ffffff]
+                          [(draw/color "#f00") (draw/color "#332211") (draw/color [1.0 1.0 1.0 0.5])]))
+  (check "invalid color throws" (re-find #"invalid color" (str (thrown #(draw/color "red")))))
+  (check "with-clip-rect restores clip when the body throws"
+         (h/frame (fn []
+                    (thrown #(draw/with-clip-rect [0 0] [10 10] (throw (ex-info "boom" {}))))
+                    (draw/rect-filled [0 0] [5 5] "#fff")
+                    true))))
+
 (defn -main [& _]
   (h/init!)
   (try
     (on-change-unit)
     (scopes-unit)
     (combo-unit)
+    (draw-unit)
     (finally (h/shutdown!)))
   (if (empty? @failures)
     (println "jank-imgui overlay passed")
