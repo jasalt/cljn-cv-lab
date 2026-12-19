@@ -16,6 +16,20 @@
 (defn stale? [output inputs]
   (or (not (fs/exists? output)) (seq (fs/modified-since output inputs))))
 
+(defn fingerprint [settings paths]
+  (let [buffer (byte-array 65536)
+        digest (fn [path]
+                 (let [md (java.security.MessageDigest/getInstance "SHA-256")]
+                   (with-open [in (clojure.java.io/input-stream (fs/file path))]
+                     (loop []
+                       (let [n (.read in buffer)]
+                         (when (pos? n)
+                           (.update md buffer 0 n)
+                           (recur)))))
+                   (.encodeToString (java.util.Base64/getEncoder) (.digest md))))]
+    (pr-str [settings (mapv (fn [path] [path (digest path)])
+                            (sort (distinct (map str paths))))])))
+
 (defn check! []
   (when (str/blank? (System/getenv "JQT_NIX_ENV"))
     (throw (ex-info "Run inside 'nix develop' (e.g. nix develop -c bb dev qt)" {}))))

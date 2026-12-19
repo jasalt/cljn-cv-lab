@@ -11,42 +11,64 @@
 (defn target! [id]
   (or (targets id) (throw (ex-info "Unknown build target" {:target id :choices (keys targets)}))))
 
-(defn build! [id]
+(defn prepare! [flavour]
+  (env/check!)
+  (when-not (= flavour :imgui-overlay) (native/build! flavour))
+  (when (#{:imgui :imgui-overlay} flavour) (imgui/build!)))
+
+(defn- build-inputs [id]
   (let [{module :ns flavour :flavour :as target} (target! id)
-        ;; Never share caches: docs/upstream-issues/2026-12-19-aot-object-dso-handle-out-of-range
-        cache (str "target/_cache/" id)
+        modules (env/module-path target)
+        args (into (vec (env/command target))
+                   [(str "-O" (or (System/getenv "OPT") 2)) "--build-dir"
+                    (str "target/_cache/" id) "compile" (str module) "--name" id])
+        native-files (concat (mapcat #(fs/glob % "**.hpp") modules)
+                             (when-not (= :imgui-overlay flavour)
+                               (concat (fs/glob "native" "**.hpp") ["target/libcvlab.so"]))
+                             (when (= :qt flavour) ["target/libcvlab_qt.so"])
+                             (when (#{:imgui :imgui-overlay} flavour) ["target/deps/imgui/stamp.edn"]))]
+    {:args args
+     :key (env/fingerprint args (concat native-files
+                                        (mapcat #(fs/glob % "**.jank") modules)))}))
+
+(defn- compile! [id {:keys [args key]}]
+  (let [cache (str "target/_cache/" id)
+        cache-stamp (str cache ".inputs")
+        bin-stamp (str "target/" id ".inputs")
         tmp (fs/absolutize (str "target/tmp/" id))]
-    (when-not (= flavour :imgui-overlay) (native/build! flavour))
-    (when (#{:imgui :imgui-overlay} flavour) (imgui/build!))
-    (when (and (fs/exists? cache)
-               (or (and (#{:imgui :imgui-overlay} flavour)
-                        (env/stale? cache "target/deps/imgui/stamp.edn"))
-                   ;; Cached objects bind to symbols in the native libraries.
-                   (env/stale? cache (concat (fs/glob "target" "libcvlab*.so")
-                                             (mapcat #(fs/glob % "**.hpp")
-                                                     (conj (env/module-path target) "native"))))))
+    (when-not (and (fs/exists? cache-stamp) (= key (slurp cache-stamp)))
       (fs/delete-tree cache))
+    (fs/delete-if-exists cache-stamp)
+    (fs/delete-if-exists bin-stamp)
     (fs/delete-tree tmp)
     (fs/create-dirs tmp)
     (try
-      (apply p/shell {:extra-env {"TMPDIR" (str tmp)}}
-             (concat (env/command target) [(str "-O" (or (System/getenv "OPT") 2))
-                                    "--build-dir" cache "compile" (str module) "--name" id]))
+      (apply p/shell {:extra-env {"TMPDIR" (str tmp)}} args)
+      (spit cache-stamp key)
+      (spit bin-stamp key)
       (println (str "built target/" id))
       (finally (fs/delete-tree tmp)))))
 
-(defn binary! [id]
-  (env/check!)
+(defn build! [id]
+  (prepare! (:flavour (target! id)))
+  (compile! id (build-inputs id)))
+
+(defn prepared-binary! [id]
   (let [bin (str "target/" id)
-        {:keys [flavour] :as target} (target! id)
-        inputs (cond-> (into ["bb/targets.edn" "bb/cvlab/env.clj"] (env/module-path target))
-                 (not= flavour :imgui-overlay) (conj "native" "bb/cvlab/native.clj")
-                 (#{:imgui :imgui-overlay} flavour) (conj "bb/cvlab/imgui_deps.clj" "target/deps/imgui/stamp.edn"))]
-    (when (#{:imgui :imgui-overlay} flavour) (imgui/build!))
-    (when (or (not (fs/executable? bin))
-              (env/stale? bin (filter fs/exists? inputs)))
-      (build! id))
+        stamp (str bin ".inputs")
+        {:keys [key] :as inputs} (build-inputs id)]
+    (when-not (and (fs/executable? bin) (fs/exists? stamp)
+                   (= key (slurp stamp)))
+      (compile! id inputs))
     bin))
+
+(defn binary! [id]
+  (prepare! (:flavour (target! id)))
+  (prepared-binary! id))
+
+
+
+
 
 (defn runtime-env [flavour]
   {"LD_LIBRARY_PATH" (str (fs/absolutize "target")

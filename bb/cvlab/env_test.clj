@@ -22,3 +22,16 @@
       (is (not (env/stale? out [src])))
       (fs/set-last-modified-time out (fs/millis->file-time 1000))
       (is (env/stale? out [src])))))
+
+(deftest content-fingerprint
+  (fs/with-temp-dir [dir {}]
+    (let [path (str (fs/path dir "lib.so"))
+          timestamp (fs/millis->file-time 1000)]
+      (spit path "old")
+      (let [before (env/fingerprint ["-O2"] [path])]
+        (fs/set-last-modified-time path timestamp)
+        (is (= before (env/fingerprint ["-O2"] [path])))
+        (is (not= before (env/fingerprint ["-O0"] [path])))
+        (spit path "new")
+        (fs/set-last-modified-time path timestamp)
+        (is (not= before (env/fingerprint ["-O2"] [path])))))))
