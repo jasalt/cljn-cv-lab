@@ -25,33 +25,30 @@
             [cvlab.vision :as cv])
   (:include "cljn_qt/paint.hpp" "cvlab/mat_handle.hpp" "cvlab/qt_bridge.hpp"))
 
-(cpp/raw "namespace cvlab_canvas {
-// Draws m scaled into the rectangle; the Mat's buffer is wrapped, not copied.
-inline void image(cv::Mat const &m, double x, double y, double w, double h) {
-  auto &p{ jqt_widget::painter() };
-  p.setRenderHint(QPainter::SmoothPixmapTransform, true);
-  p.drawImage(QRectF{ x, y, w, h }, cvlab::qt::mat_view(m));
-}
-inline void text(jank::runtime::object_ref c, double size, double x, double y, QString const &s) {
-  auto &p{ jqt_widget::painter() };
-  if(!std::isfinite(size) || size <= 0) throw std::runtime_error{ \"paint: text size must be positive\" };
-  QFont f{ p.font() };
-  f.setPixelSize(static_cast<int>(size));
-  p.setFont(f);
-  p.setPen(jqt_paint::color(c));
-  p.drawText(QPointF{ x, y }, s);
-}
-}")
+(defn- image! [m x y w h]
+  (let [p (cpp/jqt_widget.painter)
+        mat (cpp/cast cpp/cv.Mat m)
+        view (cpp/cvlab.qt.mat_view mat)]
+    (.setRenderHint p cpp/QPainter.SmoothPixmapTransform true)
+    (.drawImage p (cpp/QRectF. x y w h) view)))
+
+(defn- text! [c size x y s]
+  (let [p (cpp/jqt_widget.painter)
+        font (cpp/QFont. (.font p))]
+    (.setPixelSize font (cpp/cast cpp/int size))
+    (.setFont p font)
+    (.setPen p (cpp/jqt_paint.color c))
+    (.drawText p (cpp/QPointF. x y) (cpp/jqt.qstr (str s)))))
 
 (defn- draw! [cmds w h]
   (cpp/jqt_paint.fill (scene/background cmds (:canvas-bg layout/colors)))
   (doseq [[op a b c d :as cmd] cmds]
     (case op
       :image (let [t (scene/image-rect cmd w h)]
-               (cpp/cvlab_canvas.image a (cpp/cast cpp/double (:x t)) (cpp/cast cpp/double (:y t))
+               (image! a (cpp/cast cpp/double (:x t)) (cpp/cast cpp/double (:y t))
                                        (cpp/cast cpp/double (:width t)) (cpp/cast cpp/double (:height t))))
       :polyline (cpp/jqt_paint.polyline a (cpp/cast cpp/double b) (vec (mapcat identity c)))
-      :text (cpp/cvlab_canvas.text a (cpp/cast cpp/double b) (cpp/cast cpp/double (first c))
+      :text (text! a (cpp/cast cpp/double b) (cpp/cast cpp/double (first c))
                                    (cpp/cast cpp/double (second c)) d)
       nil)))
 
