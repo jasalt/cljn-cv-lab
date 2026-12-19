@@ -1,7 +1,7 @@
 # ADR: Babashka for all build, run and check scripts
 
 - Date: 2026-12-19
-- Status: Accepted, not implemented
+- Status: Implemented
 - Parent: [gui-shells-and-shared-core](2026-12-19-gui-shells-and-shared-core.md)
 
 ## Context

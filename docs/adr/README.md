@@ -1,10 +1,9 @@
 # Architecture decision records
 
-These ADRs are written for an implementer agent. They are accepted, and none
-of them has been implemented yet. Code sketches in them have **not been
-compiled**: treat API spellings as close but unverified, and record
-anything that turns out different in the ADR's "Implementation notes"
-section when you finish a step.
+These ADRs were written for an implementer agent and are now all implemented
+(epic `cljn-cv-lab-qe8`). Each ADR's "Implementation notes" section records
+what turned out different when the code sketches were compiled; where the two
+disagree, the notes and the code win.
 
 | ADR | Decision |
 |---|---|
