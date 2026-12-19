@@ -1,8 +1,7 @@
 (ns cvlab.pipeline-test
   "Step 2 (data half): steps are maps, dispatch is a defmulti, intermediates
    are released, a throwing step leaks nothing, and the atom editors work."
-  (:require [cljn-qt.resource :as r]
-            [cvlab.vision :as cv]
+  (:require [cvlab.vision :as cv]
             [cvlab.pipeline :as p]))
 
 (defonce failures (atom []))
@@ -18,7 +17,7 @@
 (defn -main [& _]
   (let [src (cv/open! {:kind :pattern :width 320 :height 240})
         frame (cv/grab src)
-        live0 (r/live-count)]
+        live0 (cv/live-count)]
     ;; defmulti dispatch on keyword :op
     (let [g (p/step frame {:op :gray})]
       (check "defmulti :gray" (= {:width 320 :height 240} (cv/size g)))
@@ -31,9 +30,9 @@
     ;; the default pipeline
     (let [out (p/run-pipeline frame @p/pipeline)]
       (check "default pipeline makes edges" (pos? (edge-pixels out)))
-      (check "no intermediates left" (= (inc live0) (r/live-count)))
+      (check "no intermediates left" (= (inc live0) (cv/live-count)))
       (cv/release! out))
-    (check "released back to baseline" (= live0 (r/live-count)))
+    (check "released back to baseline" (= live0 (cv/live-count)))
     ;; :on? false skips a step: without canny the result is not binary
     (let [off (p/run-pipeline frame [{:op :gray} {:op :canny :on? false}])
           on (p/run-pipeline frame [{:op :gray} {:op :canny}])]
@@ -41,10 +40,10 @@
       (check "enabled step applied" (not= (edge-pixels off) (edge-pixels on)))
       (cv/release! off) (cv/release! on))
     ;; a step that throws midway releases what it made
-    (let [live (r/live-count)]
+    (let [live (cv/live-count)]
       (check "throwing step rethrows"
              (re-find #"unknown op" (str (thrown #(p/run-pipeline frame [{:op :gray} {:op :blur :k 3} {:op :nope}])))))
-      (check "throwing step leaks nothing" (= live (r/live-count))))
+      (check "throwing step leaks nothing" (= live (cv/live-count))))
     ;; the atom editors
     (reset! p/pipeline [{:id 0 :op :gray} {:id 1 :op :blur :k 5}])
     (p/add-step! :canny)

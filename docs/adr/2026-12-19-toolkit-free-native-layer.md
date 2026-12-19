@@ -1,7 +1,7 @@
 # ADR: Toolkit-free native layer; QImage code in a separate Qt bridge
 
 - Date: 2026-12-19
-- Status: Accepted, not implemented
+- Status: Implemented
 - Parent: [gui-shells-and-shared-core](2026-12-19-gui-shells-and-shared-core.md)
 
 ## Context
@@ -134,4 +134,12 @@ Removed (moved to `cvlab.qt.image`): `grab-image`, `->image`, `<-image`,
 
 ## Implementation notes
 
-(Fill in while implementing.)
+Step 1: all six offscreen Qt tests passed and `bb bench 100` reported zero
+leaks. Mixed Mat/image checks sum the two counters. `nm -D` and `ldd` found
+no Qt in `libcvlab.so`. The pipeline test also passed via JIT with only
+`src:test`, OpenCV and libcvlab (no Qt flags or cljn-qt modules).
+
+The Qt namespaces that call native Mat APIs include the guarded handle
+header after requiring `cvlab.vision`. `cvlab.qt.image` reuses `cv/native`
+for the same error translation. Snapshot and timing calls in the existing
+window already use the core helpers.

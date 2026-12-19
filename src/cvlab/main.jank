@@ -19,18 +19,7 @@
             [cvlab.panel :as panel]
             [cvlab.pipeline :as p]
             [cvlab.vision :as cv])
-  (:include "cljn_qt/native.hpp" "QThread" "QDir" "QDateTime"))
-
-(cpp/raw "namespace cvlab_ui {
-inline void sleep_ms(int ms) { QThread::msleep(static_cast<unsigned long>(ms)); }
-// Creates dir and returns a fresh PNG path in it.
-inline QString snapshot_path(QString const &dir) {
-  QDir().mkpath(dir);
-  return QDir(dir).filePath(QStringLiteral(\"cvlab-\") +
-                            QDateTime::currentDateTime().toString(QStringLiteral(\"yyyyMMdd-HHmmss-zzz\")) +
-                            QStringLiteral(\".png\"));
-}
-}")
+  (:include "cljn_qt/native.hpp"))
 
 (def frame-ms "Target frame period for sources that don't block (pattern, file)." 33)
 
@@ -98,10 +87,6 @@ inline QString snapshot_path(QString const &dir) {
 
 ;; ---- time -------------------------------------------------------------------------
 
-(defn- now-seconds []
-  (let [since-epoch (cpp/.time_since_epoch (cpp/std.chrono.steady_clock.now))]
-    (cpp/.count (cpp/cast (std.chrono.duration double) since-epoch))))
-
 ;; ---- worker: grab + process, off the GUI thread ----------------------------------------
 
 (defn- release-result! [{:keys [frame]}] (when frame (cv/release! frame)))
@@ -116,7 +101,7 @@ inline QString snapshot_path(QString const &dir) {
         paced? (not= :camera (:kind spec))]
     (try
       (while (not (cancelled?))
-        (let [t0 (now-seconds)
+        (let [t0 (cv/now-seconds)
               ;; A grab failure (camera hiccup) is reported and retried; the
               ;; last frame stays on screen. The source reopens the device.
               frame (try (cv/grab src)
@@ -132,7 +117,7 @@ inline QString snapshot_path(QString const &dir) {
                         (when-not (cv/released? frame) (cv/release! frame))
                         (note-error! (str "process: " (or (ex-message e) (pr-str e))))
                         nil)))
-              spent (- (now-seconds) t0)]
+              spent (- (cv/now-seconds) t0)]
           (when out
             (clear-error!)
             (swap! state update :proc-ms #(+ (* 0.9 %) (* 0.1 (* 1000.0 spent))))
@@ -142,7 +127,7 @@ inline QString snapshot_path(QString const &dir) {
           (let [wait-ms (if out
                           (if paced? (- frame-ms (* 1000.0 spent)) 0)
                           100)]
-            (when (pos? wait-ms) (cpp/cvlab_ui.sleep_ms (cpp/cast cpp/int wait-ms))))))
+            (when (pos? wait-ms) (cv/sleep-ms wait-ms)))))
       (finally
         (when-let [old (first (swap-vals! slot (constantly nil)))] (release-result! old))
         (cv/close! src)
@@ -153,7 +138,7 @@ inline QString snapshot_path(QString const &dir) {
 (defonce ^:private fps-window (atom {:t 0.0 :n 0}))
 
 (defn- count-frame! []
-  (let [t (now-seconds)
+  (let [t (cv/now-seconds)
         {t0 :t n :n} (swap! fps-window update :n inc)
         dt (- t t0)]
     (swap! state update :frames inc)
@@ -214,7 +199,7 @@ inline QString snapshot_path(QString const &dir) {
      (when closed
        (loop [left timeout-ms]
          (when (and (not @closed) (pos? left))
-           (cpp/cvlab_ui.sleep_ms 10)
+           (cv/sleep-ms 10)
            (recur (- left 10))))))))
 
 (defn set-source!
@@ -251,7 +236,7 @@ inline QString snapshot_path(QString const &dir) {
   ([] (snapshot! "snapshots"))
   ([dir]
    (if-let [f (:frame @current)]
-     (let [path (str (cpp/cvlab_ui.snapshot_path (str dir)))]
+     (let [path (cv/snapshot-path dir)]
        (cv/save! f path)
        (swap! state assoc :last-snapshot path)
        (show-status!)

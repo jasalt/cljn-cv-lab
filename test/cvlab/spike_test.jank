@@ -3,7 +3,8 @@
    cv::Mat handles that go through ops without conversion, QImage handles
    still work for the same ops, images save, native errors become ex-info."
   (:require [cljn-qt.resource :as r]
-            [cvlab.vision :as cv]))
+            [cvlab.vision :as cv]
+            [cvlab.qt.image :as qi]))
 
 (defonce failures (atom []))
 (defn- check [label ok] (when-not ok (swap! failures conj label)) ok)
@@ -21,12 +22,12 @@
 (defn -main [& _]
   (println "opencv" (cv/version))
   (check "version" (re-find #"^4\." (cv/version)))
-  (let [live0 (r/live-count)
+  (let [live0 (+ (cv/live-count) (r/live-count))
         src (cv/open! {:kind :pattern :width 320 :height 240})
         f0 (cv/grab src)
         f1 (cv/grab src)]
     ;; Mat handles
-    (check "is a mat" (let [i (cv/->image f0)] (try (and (cv/mat? f0) (not (cv/mat? i))) (finally (r/release! i)))))
+    (check "is a mat" (let [i (qi/->image f0)] (try (and (cv/mat? f0) (not (cv/mat? i))) (finally (r/release! i)))))
     (check "frame size" (= {:width 320 :height 240} (cv/size f0)))
     (check "bgr frame has 3 channels" (= 3 (cv/channels f0)))
     (check "pattern animates" (not= (cv/pixel f0 161 15) (cv/pixel f1 161 15)))
@@ -52,11 +53,11 @@
       (cv/save! f0 "target/spike-frame.png")
       (doseq [x [g b e]] (cv/release! x)))
     ;; QImage handles run the same ops; results match the Mat path.
-    (let [img (cv/->image f0)
-          mg (cv/gray f0) ig (cv/image-gray img)
-          mb (cv/blur mg 7) ib (cv/image-blur ig 7)
-          mc (cv/canny mb 40 120) ic (cv/image-canny ib 40 120)
-          back (cv/<-image ic)]
+    (let [img (qi/->image f0)
+          mg (cv/gray f0) ig (qi/image-gray img)
+          mb (cv/blur mg 7) ib (qi/image-blur ig 7)
+          mc (cv/canny mb 40 120) ic (qi/image-canny ib 40 120)
+          back (qi/<-image ic)]
       (check "->image keeps size" (= {:width 320 :height 240} (r/image-size img)))
       (check "gray matches" (same-pixels? mg ig pts))
       (check "blur matches" (same-pixels? mb ib pts))
@@ -71,9 +72,9 @@
       (check "second release is false" (false? (cv/release! m)))
       (check "released? is true" (true? (cv/released? m)))
       (check "released mat throws" (re-find #"released" (str (try (cv/gray m) (catch cpp/jank.runtime.object_ref e (ex-message e)))))))
-    (check "grab-image still works" (let [i (cv/grab-image src)] (r/release! i) true))
+    (check "grab-image still works" (let [i (qi/grab-image src)] (r/release! i) true))
     (cv/release! f0) (cv/release! f1)
-    (check "no handles leaked" (= live0 (r/live-count)))
+    (check "no handles leaked" (= live0 (+ (cv/live-count) (r/live-count))))
     (cv/close! src))
   (check "sources closed" (= 0 (cv/open-count)))
   ;; Errors.
@@ -83,7 +84,7 @@
   (check "unknown kind -> ex-info" (:spec (thrown-data #(cv/open! {:kind :nope}))))
   (let [src (cv/open! {:kind :pattern :width 64 :height 64}) m (cv/grab src)]
     (check "pixel outside -> ex-info" (= :cv (:phase (thrown-data #(cv/pixel m 64 0)))))
-    (check "a QImage is not a Mat" (let [i (cv/->image m)]
+    (check "a QImage is not a Mat" (let [i (qi/->image m)]
                                      (r/release! i)
                                      (boolean (thrown-data #(cv/gray i)))))
     (cv/release! m) (cv/close! src))
@@ -94,7 +95,7 @@
           sizes (mapv (fn [_] (let [f (cv/grab src)] (try (cv/size f) (finally (cv/release! f))))) (range 7))]
       (check "file frames (loops past end)" (every? #{{:width 160 :height 120}} sizes))
       (cv/close! src)))
-  (check "all handles released" (= 0 (r/live-count)))
+  (check "all handles released" (= 0 (+ (cv/live-count) (r/live-count))))
   (if (empty? @failures)
     (println "spike opencv ops, sources and errors passed")
     (do (println "spike test FAILED:" (pr-str @failures))

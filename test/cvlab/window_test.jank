@@ -87,7 +87,7 @@ inline void sleep_ms(int ms) { QThread::msleep(static_cast<unsigned long>(ms)); 
                  (check "status shows fps" (re-find #"test pattern · [0-9.]+ fps · pipeline [0-9.]+ ms" (qt/get status :text)))
                  (check "colour frames" (not (cpp/cvlab_window_test.grayscale view)))
                  (check "worker running" (= :running (task/status (:task (:worker @main/state)))))
-                 (reset! live0 (r/live-count))
+                 (reset! live0 (cv/live-count))
                  (cpp/cvlab_window_test.save win (str "target/window-pattern.png")))
             ;; Redefine process while running, as from the REPL.
             #(intern 'cvlab.main 'process (fn [img] (cv/gray img)))
@@ -99,8 +99,8 @@ inline void sleep_ms(int ms) { QThread::msleep(static_cast<unsigned long>(ms)); 
             #(do (check "edge pipeline" (cpp/cvlab_window_test.grayscale view))
                  (cpp/cvlab_window_test.save win (str "target/window-canny.png"))
                  ;; Frames are released, not left to the finalizer.
-                 (check (str "no frame leak: " @live0 " -> " (r/live-count))
-                        (<= (r/live-count) (+ @live0 6)))
+                 (check (str "no frame leak: " @live0 " -> " (cv/live-count))
+                        (<= (cv/live-count) (+ @live0 6)))
                  (intern 'cvlab.main 'process (fn [_] (throw (ex-info "boom" {})))))
             #(do (check "process error shown" (re-find #"error: process: boom" (qt/get status :text)))
                  (reset! frames0 (:frames @main/state))
@@ -152,7 +152,7 @@ inline void sleep_ms(int ms) { QThread::msleep(static_cast<unsigned long>(ms)); 
     (main/stop-worker!)
     (main/drop-current!)
     (check "source closed on exit" (= 0 (cv/open-count)))
-    (check "frames released on exit" (= 0 (r/live-count))))
+    (check "frames released on exit" (= 0 (cv/live-count))))
   (if (empty? @failures)
     (println "window frames, live process, sources and errors passed")
     (do (println "window test FAILED:" (pr-str @failures))

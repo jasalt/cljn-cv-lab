@@ -31,6 +31,6 @@
     (concat [(or (System/getenv "JANK") "jank") "-D" "QT_NO_KEYWORDS"]
             (jank-flags (concat (pkg "--cflags" "--libs" "Qt6Widgets")
                                 (pkg "--cflags-only-I" "--libs-only-L" "opencv4")))
-            ["-lopencv_core" "-L" (str (fs/absolutize "target")) "-lcvlab"
+            ["-lopencv_core" "-L" (str (fs/absolutize "target")) "-lcvlab" "-lcvlab_qt"
              "-I" (str (fs/absolutize "src")) "-I" (str (fs/absolutize "native")) "-I" qt
              "--module-path" (str "src:test:bench:" qt)])))

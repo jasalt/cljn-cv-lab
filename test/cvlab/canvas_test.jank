@@ -67,9 +67,9 @@ inline int count(long long id, QString const &c) {
                                                        (catch cpp/jank.runtime.object_ref e (ex-data e))))))
     (cv/release! blank)
     (check "validate: released image" (re-find #"released" (str (thrown #(canvas/validate [[:image blank]]))))))
-  (let [base (r/live-count)
+  (let [base (+ (cv/live-count) (r/live-count))
         red (cv/blank 40 30 255 0 0)
-        live0 (r/live-count)]
+        live0 (+ (cv/live-count) (r/live-count))]
     (reset! handler-result [[:background "#000000"]
                             [:image red {:fit :contain}]])
     (qt/run!
@@ -81,7 +81,7 @@ inline int count(long long id, QString const &c) {
             ;; 40x30 into 400x200: scale 6.667, 267x200 centred, x from 66.7.
             #(do (check "image drawn red" (= "#ff0000" (cpp/cvlab_canvas_test.at c 200 100)))
                  (check "letterbox is background" (= "#000000" (cpp/cvlab_canvas_test.at c 20 100)))
-                 (check "image not copied or leaked" (= live0 (r/live-count)))
+                 (check "image not copied or leaked" (= live0 (+ (cv/live-count) (r/live-count))))
                  (cpp/cvlab_canvas_test.save c "target/canvas-image.png")
                  ;; Overlay in image space: a box around the whole 40x30 image.
                  (let [{:keys [scale x y]} (canvas/fit 40 30 400 200)
@@ -119,7 +119,7 @@ inline int count(long long id, QString const &c) {
                  (qt/destroy! c))
             #(check "destroyed canvas" (not (qt/alive? c)))))))
     (cv/release! red)
-    (check "no handles leaked" (= base (r/live-count))))
+    (check "no handles leaked" (= base (+ (cv/live-count) (r/live-count)))))
   (if (empty? @failures)
     (println "canvas draws Mat frames with overlays from data")
     (do (println "canvas test FAILED:" (pr-str @failures))

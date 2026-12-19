@@ -1,0 +1,26 @@
+(ns cvlab.qt.image
+  "Copying image conversions and benchmark baseline."
+  (:require [cljn-qt.resource :as r]
+            [cvlab.vision :as cv])
+  (:include "cvlab/mat_handle.hpp" "cljn_qt/resource.hpp" "cvlab/qt_bridge.hpp"))
+
+(defn release! [x] (if (cv/mat? x) (cv/release! x) (r/release! x)))
+
+(defn grab-image
+  "The next frame of source id as a QImage handle (copies the pixels)."
+  [id]
+  (cv/native #(cpp/cvlab.qt.grab_image (cpp/cast cpp/long id)) {:source id}))
+
+(defn ->image "A QImage handle holding a copy of m." [m] (cv/native #(cpp/cvlab.qt.mat_to_image m) {:op :->image}))
+
+(defn <-image "A Mat handle holding a copy of the QImage handle img." [img] (cv/native #(cpp/cvlab.qt.image_to_mat img) {:op :<-image}))
+
+(defn image-gray [img] (cv/native #(cpp/cvlab.qt.image_gray img) {:op :gray}))
+
+(defn image-blur [img k] (cv/native #(cpp/cvlab.qt.image_blur img (cpp/cast cpp/int k)) {:op :blur}))
+
+(defn image-canny [img lo hi]
+  (cv/native #(cpp/cvlab.qt.image_canny img (cpp/cast cpp/double lo) (cpp/cast cpp/double hi)) {:op :canny}))
+
+(defn image-threshold [img t]
+  (cv/native #(cpp/cvlab.qt.image_threshold img (cpp/cast cpp/double t)) {:op :threshold}))

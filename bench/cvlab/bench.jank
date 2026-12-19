@@ -5,7 +5,8 @@
    Also shows the pattern source's own cost, which dominates a full frame.
    ./run-bench [frames] (AOT-compiled, since the JIT adds noise)."
   (:require [cljn-qt.resource :as r]
-            [cvlab.vision :as cv]))
+            [cvlab.vision :as cv]
+            [cvlab.qt.image :as qi]))
 
 (defn- now-ms []
   (* 1000.0 (cpp/.count (cpp/cast (std.chrono.duration double)
@@ -16,25 +17,25 @@
    of handles still live afterwards (a leak check)."
   [n f]
   (dotimes [_ (max 1 (quot n 5))] (f))
-  (let [live0 (r/live-count)
+  (let [live0 (+ (cv/live-count) (r/live-count))
         t0 (now-ms)]
     (dotimes [_ n] (f))
-    {:ms (/ (- (now-ms) t0) n) :leaked (- (r/live-count) live0)}))
+    {:ms (/ (- (now-ms) t0) n) :leaked (- (+ (cv/live-count) (r/live-count)) live0)}))
 
 (defn- chain-mat [m]
   (let [g (cv/gray m) b (cv/blur g 5) e (cv/canny b 50 150)]
     (cv/release! g) (cv/release! b) (cv/release! e)))
 
 (defn- chain-image [img]
-  (let [g (cv/image-gray img) b (cv/image-blur g 5) e (cv/image-canny b 50 150)]
+  (let [g (qi/image-gray img) b (qi/image-blur g 5) e (qi/image-canny b 50 150)]
     (r/release! g) (r/release! b) (r/release! e)))
 
 (defn- chain-image-roundtrip
   "What the step 1-3 pipeline did per frame: QImage in from the source,
    QImage out to the label."
   [src]
-  (let [img (cv/grab-image src)
-        g (cv/image-gray img) b (cv/image-blur g 5) e (cv/image-canny b 50 150)]
+  (let [img (qi/grab-image src)
+        g (qi/image-gray img) b (qi/image-blur g 5) e (qi/image-canny b 50 150)]
     (doseq [x [img g b e]] (r/release! x))))
 
 (defn- chain-mat-roundtrip [src]
@@ -49,10 +50,10 @@
   (let [n (or (some-> (first args) parse-long) 300)
         src (cv/open! {:kind :pattern :width 640 :height 480})
         m (cv/grab src)
-        img (cv/->image m)]
+        img (qi/->image m)]
     (println "opencv" (cv/version) "· 640x480 BGR · gray -> blur(5) -> canny ·" n "frames")
     (row "grab (pattern source only)" (time-ms n #(cv/release! (cv/grab src))))
-    (row "grab-image (source + QImage copy)" (time-ms n #(r/release! (cv/grab-image src))))
+    (row "grab-image (source + QImage copy)" (time-ms n #(r/release! (qi/grab-image src))))
     (println)
     (row "Mat handles, 3 ops" (time-ms n #(chain-mat m)))
     (row "QImage handles, 3 ops" (time-ms n #(chain-image img)))
@@ -61,7 +62,7 @@
     (row "QImage: grab + 3 ops" (time-ms n #(chain-image-roundtrip src)))
     (println)
     (let [one (time-ms n #(cv/release! (cv/gray m)))
-          one-q (time-ms n #(r/release! (cv/image-gray img)))]
+          one-q (time-ms n #(r/release! (qi/image-gray img)))]
       (row "one op (gray), Mat" one)
       (row "one op (gray), QImage" one-q))
     (cv/release! m) (r/release! img) (cv/close! src)))

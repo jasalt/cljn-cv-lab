@@ -21,14 +21,14 @@
   (:require [cljn-qt.core :as qt]
             [cljn-qt.widget :as widget]
             [cvlab.vision :as cv])
-  (:include "cljn_qt/paint.hpp" "cvlab/mat_handle.hpp"))
+  (:include "cljn_qt/paint.hpp" "cvlab/mat_handle.hpp" "cvlab/qt_bridge.hpp"))
 
 (cpp/raw "namespace cvlab_canvas {
 // Draws m scaled into the rectangle; the Mat's buffer is wrapped, not copied.
 inline void image(cv::Mat const &m, double x, double y, double w, double h) {
   auto &p{ jqt_widget::painter() };
   p.setRenderHint(QPainter::SmoothPixmapTransform, true);
-  p.drawImage(QRectF{ x, y, w, h }, cvlab::mat_view(m));
+  p.drawImage(QRectF{ x, y, w, h }, cvlab::qt::mat_view(m));
 }
 inline void text(jank::runtime::object_ref c, double size, double x, double y, QString const &s) {
   auto &p{ jqt_widget::painter() };

@@ -20,7 +20,8 @@ with the pipeline panel on the right.)
 
 ```
                   ../cljn-qt  cljn-cv-lab/
-                               ├─ native/cvlab/cvlab.{hpp,cpp}  # all OpenCV code -> target/libcvlab.so
+                               ├─ native/cvlab/cvlab.{hpp,cpp}  # OpenCV -> target/libcvlab.so
+                               ├─ native/cvlab/qt_bridge.cpp    # Qt -> target/libcvlab_qt.so
                                ├─ src/cvlab/vision.jank         # sources + ops on Mat handles, ex-info errors
                                ├─ src/cvlab/pipeline.jank       # pipeline atom, defmulti steps, run-pipeline
                                ├─ src/cvlab/panel.jank          # side panel: view of the pipeline atom
@@ -100,9 +101,10 @@ that part is skipped.
 
 Frames are `cv::Mat` resource handles (`native/cvlab/mat_handle.hpp`, shaped
 like `cljn-qt.resource`'s `QImage` handles). Ops take and return Mats, so
-nothing converts between steps. Only the display (`mat_view` wraps the Mat's
-buffer without copying) and snapshots touch Qt types. The `image-*` ops on
-`QImage` handles remain as the baseline.
+nothing converts between steps. Display uses `cvlab::qt::mat_view` to share
+aligned Mat buffers; snapshots use OpenCV directly. `cvlab.qt.image` holds
+the copying `QImage` benchmark baseline. `cvlab.vision/live-count` counts
+Mat handles separately from Qt resources.
 
 `bb bench` (AOT, 640×480 BGR, gray → blur 5 → canny, this VM, 400 frames):
 

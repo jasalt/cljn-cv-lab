@@ -1,21 +1,76 @@
 #pragma once
-// cv::Mat as a resource handle, for ClojureNative only (needs jank's headers;
-// libcvlab.so does not include this file). Mirrors cljn_qt/resource.hpp:
-// the handle is an opaque box owning a heap copy of the Mat header. cv::Mat is
-// reference counted, so copying one shares the pixels, and the atomic count
-// makes it safe to release from any thread (the Boehm finalizer thread, or a
-// worker handing frames to the GUI thread).
-//
-// Include this in one place per module graph: the specialization of
-// convert<cv::Mat> must not be defined twice.
+// ClojureNative only. Each opaque box owns a Mat header, not a pixel copy.
 #include "cvlab/cvlab.hpp"
-#include "cljn_qt/resource.hpp"
+#include <atomic>
+#include <memory>
+#include <stdexcept>
+#include <gc/gc.h>
+#include <jank/runtime/obj/opaque_box.hpp>
 
-namespace jqt::res
+namespace cvlab::handle
 {
-  // Share the value counter, finalizer and holder with QImage/QByteArray:
-  // r/live-count then counts Mats too.
-  template <> constexpr char const *name<cv::Mat>() { return "cvlab/Mat"; }
+  using jank::runtime::object_ref;
+  using jank::runtime::obj::opaque_box;
+  inline constexpr char type_name[]{ "cvlab/Mat" };
+  inline std::atomic<long long> live{ 0 };
+
+  struct holder
+  {
+    std::shared_ptr<cv::Mat const> value;
+  };
+
+  inline holder *holder_of(object_ref o)
+  {
+    if(o.get_type() != jank::runtime::object_type::opaque_box) return nullptr;
+    auto box{ jank::runtime::expect_object<opaque_box>(o) };
+    if(box->canonical_type != type_name) return nullptr;
+    return static_cast<holder *>(box->data.data);
+  }
+
+  inline holder *checked(object_ref o)
+  {
+    auto *h{ holder_of(o) };
+    if(!h) throw std::runtime_error{ "expected a cvlab/Mat" };
+    return h;
+  }
+
+  inline bool clear(holder *h)
+  {
+    if(!std::atomic_exchange(&h->value, std::shared_ptr<cv::Mat const>{})) return false;
+    --live;
+    return true;
+  }
+
+  inline void finalize(void *, void *data)
+  {
+    auto *h{ static_cast<holder *>(data) };
+    clear(h);
+    delete h;
+  }
+
+  inline object_ref own(cv::Mat const &m)
+  {
+    auto *h{ new holder{ std::make_shared<cv::Mat>(m) } };
+    ++live;
+    auto box{ jank::runtime::make_box<opaque_box>(h, type_name) };
+    GC_register_finalizer_no_order(GC_base(&*box), finalize, h, nullptr, nullptr);
+    return box;
+  }
+
+  // Keep the box reachable until the shared ownership transfer is complete.
+  inline std::shared_ptr<cv::Mat const> load(object_ref o)
+  {
+    auto value{ std::atomic_load(&checked(o)->value) };
+    GC_reachable_here(&*jank::runtime::expect_object<opaque_box>(o));
+    return value;
+  }
+
+  inline bool release(object_ref o)
+  {
+    bool const freed{ clear(checked(o)) };
+    GC_reachable_here(&*jank::runtime::expect_object<opaque_box>(o));
+    return freed;
+  }
 }
 
 namespace jank::runtime
@@ -23,32 +78,28 @@ namespace jank::runtime
   template <>
   struct convert<cv::Mat>
   {
-    static object_ref into_object(cv::Mat const &v) { return jqt::res::own(v); }
-    static cv::Mat from_object(object_ref o) { return jqt::res::get<cv::Mat>(o); }
+    static object_ref into_object(cv::Mat const &m) { return cvlab::handle::own(m); }
+    static cv::Mat from_object(object_ref o)
+    {
+      auto value{ cvlab::handle::load(o) };
+      if(!value) throw std::runtime_error{ "cvlab/Mat was released" };
+      return *value;
+    }
   };
 }
 
 namespace cvlab
 {
-  // cljn-qt's release!/released? only know QImage and QByteArray.
-  inline bool is_mat(jank::runtime::object_ref o) { return jqt::res::holder_of<cv::Mat>(o) != nullptr; }
-
-  // Free the pixels now (when no other Mat shares them). False if already released.
-  inline bool release(jank::runtime::object_ref o)
+  inline bool is_mat(jank::runtime::object_ref o) { return handle::holder_of(o) != nullptr; }
+  inline bool release(jank::runtime::object_ref o) { return handle::release(o); }
+  inline bool released(jank::runtime::object_ref o) { return !handle::load(o); }
+  inline long long live_count() { return handle::live.load(); }
+  inline void collect()
   {
-    auto *h{ jqt::res::holder_of<cv::Mat>(o) };
-    if(!h) jqt::conv::fail("a cvlab Mat", o);
-    bool const freed{ jqt::res::free_value(h) };
-    GC_reachable_here(&*jank::runtime::expect_object<jank::runtime::obj::opaque_box>(o));
-    return freed;
-  }
-
-  inline bool released(jank::runtime::object_ref o)
-  {
-    auto *h{ jqt::res::holder_of<cv::Mat>(o) };
-    if(!h) jqt::conv::fail("a cvlab Mat", o);
-    bool const empty{ !std::atomic_load(&h->value) };
-    GC_reachable_here(&*jank::runtime::expect_object<jank::runtime::obj::opaque_box>(o));
-    return empty;
+    for(int i{}; i < 3; ++i)
+    {
+      GC_gcollect();
+      GC_invoke_finalizers();
+    }
   }
 }

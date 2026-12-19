@@ -7,6 +7,12 @@
 #include <opencv2/videoio.hpp>
 #include <opencv2/core/utils/logger.hpp>
 
+#include <opencv2/imgcodecs.hpp>
+#include <chrono>
+#include <cstdio>
+#include <ctime>
+#include <filesystem>
+#include <thread>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -150,42 +156,6 @@ namespace cvlab
       return it->second;
     }
 
-    // Copies: the QImage must not share the Mat's buffer.
-    QImage to_qimage(cv::Mat const &mat)
-    {
-      switch(mat.type())
-      {
-        case CV_8UC1:
-          return QImage(mat.data, mat.cols, mat.rows, static_cast<qsizetype>(mat.step),
-                        QImage::Format_Grayscale8)
-            .copy();
-        case CV_8UC3:
-          return QImage(mat.data, mat.cols, mat.rows, static_cast<qsizetype>(mat.step),
-                        QImage::Format_BGR888)
-            .copy();
-        default:
-          throw std::runtime_error{ "cvlab: unsupported Mat type " + std::to_string(mat.type()) };
-      }
-    }
-
-    // Gray images stay one channel; everything else becomes BGR.
-    cv::Mat to_mat(QImage const &img)
-    {
-      if(img.isNull())
-      {
-        throw std::runtime_error{ "cvlab: null image" };
-      }
-      if(img.format() == QImage::Format_Grayscale8)
-      {
-        return cv::Mat(img.height(), img.width(), CV_8UC1, const_cast<uchar *>(img.constBits()),
-                       static_cast<size_t>(img.bytesPerLine()))
-          .clone();
-      }
-      auto const i{ img.convertToFormat(QImage::Format_BGR888) };
-      return cv::Mat(i.height(), i.width(), CV_8UC3, const_cast<uchar *>(i.constBits()),
-                     static_cast<size_t>(i.bytesPerLine()))
-        .clone();
-    }
   }
 
   long long open_pattern(int width, int height)
@@ -207,9 +177,8 @@ namespace cvlab
     return add(std::make_shared<camera_source>(index, std::move(c)));
   }
 
-  long long open_file(QString const &path)
+  long long open_file(std::string const &p)
   {
-    auto const p{ path.toStdString() };
     cv::VideoCapture c{ p };
     if(!c.isOpened())
     {
@@ -239,20 +208,6 @@ namespace cvlab
   {
     std::lock_guard l{ registry_m };
     return static_cast<int>(sources.size());
-  }
-
-  QImage grab(long long id)
-  {
-    auto const s{ find(id) };
-    cv::Mat f;
-    {
-      std::lock_guard l{ s->m };
-      if(!s->read(f))
-      {
-        throw std::runtime_error{ "cvlab: source " + std::to_string(id) + " has no frame" };
-      }
-    }
-    return to_qimage(f);
   }
 
   // ---- cv::Mat ops ---------------------------------------------------------------
@@ -306,39 +261,23 @@ namespace cvlab
   int mat_height(cv::Mat const &m) { return m.rows; }
   int mat_channels(cv::Mat const &m) { return m.channels(); }
 
-  QImage mat_view(cv::Mat const &m)
-  {
-    if((m.type() != CV_8UC1 && m.type() != CV_8UC3) || m.step % 4 != 0
-       || reinterpret_cast<std::uintptr_t>(m.data) % 4 != 0)
-    {
-      return to_qimage(m);
-    }
-    return QImage(m.data, m.cols, m.rows, static_cast<qsizetype>(m.step),
-                  m.type() == CV_8UC1 ? QImage::Format_Grayscale8 : QImage::Format_BGR888);
-  }
+  bool mat_save(cv::Mat const &m, std::string const &path) { return cv::imwrite(path, m); }
 
-  QImage mat_to_image(cv::Mat const &m) { return to_qimage(m); }
-  cv::Mat image_to_mat(QImage const &img) { return to_mat(img); }
-  bool mat_save(cv::Mat const &m, QString const &path) { return mat_view(m).save(path); }
-
-  QString mat_pixel(cv::Mat const &m, int x, int y)
+  std::string mat_pixel(cv::Mat const &m, int x, int y)
   {
     if(x < 0 || y < 0 || x >= m.cols || y >= m.rows)
     {
       throw std::runtime_error{ "cvlab: pixel outside the image" };
     }
-    return mat_view(m).pixelColor(x, y).name();
+    if(m.type() != CV_8UC1 && m.type() != CV_8UC3)
+      throw std::runtime_error{ "cvlab: unsupported Mat type" };
+    auto const *p{ m.ptr(y, x) };
+    int const offset{ m.channels() == 3 ? 1 : 0 };
+    char hex[8];
+    std::snprintf(hex, sizeof hex, "#%02x%02x%02x", p[2 * offset], p[offset], p[0]);
+    return hex;
   }
 
-  // ---- QImage ops (the step 1-3 API): convert in, convert out -----------------------
-
-  QImage gray(QImage const &img) { return to_qimage(mat_gray(to_mat(img))); }
-  QImage blur(QImage const &img, int k) { return to_qimage(mat_blur(to_mat(img), k)); }
-  QImage canny(QImage const &img, double lo, double hi)
-  {
-    return to_qimage(mat_canny(to_mat(img), lo, hi));
-  }
-  QImage threshold(QImage const &img, double t) { return to_qimage(mat_threshold(to_mat(img), t)); }
 
   // ---- detection ---------------------------------------------------------------------
 
@@ -370,15 +309,15 @@ namespace cvlab
     }
   }
 
-  QString cascade_dir()
+  std::string cascade_dir()
   {
     auto const *d{ std::getenv("CVLAB_CASCADES") };
-    return d ? QString::fromLocal8Bit(d) : QString{};
+    return d ? std::string{ d } : std::string{};
   }
 
-  cv::Mat detect_faces(cv::Mat const &m, QString const &cascade_path, int min_neighbors)
+  cv::Mat detect_faces(cv::Mat const &m, std::string const &cascade_path, int min_neighbors)
   {
-    auto const c{ load_cascade(cascade_path.toStdString()) };
+    auto const c{ load_cascade(cascade_path) };
     cv::Mat small{ mat_gray(m) };
     double const f{ std::min(1.0, 320.0 / small.cols) };
     if(f < 1.0)
@@ -424,11 +363,33 @@ namespace cvlab
     return cv::Mat(height, width, CV_8UC3, cv::Scalar(b, g, r)).clone();
   }
 
-  QString version() { return QString::fromLatin1(CV_VERSION); }
+  std::string version() { return CV_VERSION; }
 
-  bool write_test_video(QString const &path, int width, int height, int frames, double fps)
+  double now_seconds()
   {
-    cv::VideoWriter w{ path.toStdString(), cv::CAP_OPENCV_MJPEG,
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+  }
+
+  void sleep_ms(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
+
+  std::string snapshot_path(std::string const &dir)
+  {
+    using namespace std::chrono;
+    std::filesystem::create_directories(dir);
+    auto const now{ system_clock::now() };
+    auto const seconds_part{ floor<seconds>(now) };
+    auto const t{ system_clock::to_time_t(seconds_part) };
+    std::tm local{};
+    localtime_r(&t, &local);
+    char name[40];
+    auto const n{ std::strftime(name, sizeof name, "cvlab-%Y%m%d-%H%M%S", &local) };
+    std::snprintf(name + n, sizeof name - n, "-%03d.png", int(duration_cast<milliseconds>(now - seconds_part).count()));
+    return (std::filesystem::path(dir) / name).string();
+  }
+
+  bool write_test_video(std::string const &path, int width, int height, int frames, double fps)
+  {
+    cv::VideoWriter w{ path, cv::CAP_OPENCV_MJPEG,
                        cv::VideoWriter::fourcc('M', 'J', 'P', 'G'), fps, { width, height } };
     if(!w.isOpened())
     {

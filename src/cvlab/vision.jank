@@ -1,19 +1,13 @@
 (ns cvlab.vision
   "OpenCV through target/libcvlab.so (native/cvlab/cvlab.hpp).
 
-   Frames are cv::Mat resource handles (native/cvlab/mat_handle.hpp, shaped
-   like cljn-qt.resource): grab one, pass it through ops that each return a
-   new handle, show or save it, then release! it. A Mat shares its pixels
-   with its copies, so handles are cheap, and ops never convert to QImage.
-   Frames are large, so don't leave them to the finalizer.
-   `image-*` are the same ops on QImage handles (one conversion in and out
-   per op): the baseline for bench/, and for code that only has Qt images.
+   Frames are cv::Mat handles (native/cvlab/mat_handle.hpp). Each op returns
+   a new handle. Release frames promptly rather than waiting for the finalizer.
    Sources are integer ids owned by C++. Close them with close!.
    Native errors become ex-info with :phase :cv."
-  (:require [cljn-qt.resource :as r])
   (:include "cvlab/mat_handle.hpp"))
 
-(defn- native
+(defn native
   "Call f, translating C++ exceptions (cv::Exception is a std::exception)
    to ex-info. ClojureNative values pass through unchanged."
   [f data]
@@ -22,6 +16,13 @@
          (throw (ex-info (str (cpp/.what e)) (assoc data :phase :cv))))))
 
 (defn version [] (str (cpp/cvlab.version)))
+
+(defn now-seconds [] (cpp/cvlab.now_seconds))
+
+(defn sleep-ms [ms] (cpp/cvlab.sleep_ms (cpp/cast cpp/int ms)) nil)
+
+(defn snapshot-path [dir]
+  (native #(str (cpp/cvlab.snapshot_path (str dir))) {:op :snapshot-path :dir dir}))
 
 ;; ---- sources -----------------------------------------------------------------
 
@@ -44,27 +45,25 @@
 
 (defn open-count [] (cpp/cvlab.open_count))
 
+(defn live-count [] (cpp/cvlab.live_count))
+
+(defn collect! [] (cpp/cvlab.collect) nil)
+
 (defn grab
   "The next frame of source id as a Mat handle."
   [id]
   (native #(cpp/cvlab.grab_mat (cpp/cast cpp/long id)) {:source id}))
-
-(defn grab-image
-  "The next frame of source id as a QImage handle (copies the pixels)."
-  [id]
-  (native #(cpp/cvlab.grab (cpp/cast cpp/long id)) {:source id}))
 
 ;; ---- handles -----------------------------------------------------------------------
 
 (defn mat? [x] (cpp/cvlab.is_mat x))
 
 (defn release!
-  "Free a frame now: a Mat handle (this namespace) or a QImage handle
-   (cljn-qt.resource). Returns false if already released."
+  "Release a Mat now. Returns false if already released."
   [x]
-  (if (mat? x) (cpp/cvlab.release x) (r/release! x)))
+  (native #(cpp/cvlab.release x) {:op :release}))
 
-(defn released? [x] (if (mat? x) (cpp/cvlab.released x) (r/released? x)))
+(defn released? [x] (native #(cpp/cvlab.released x) {:op :released?}))
 
 (defn size [m] (native #(hash-map :width (cpp/cvlab.mat_width m) :height (cpp/cvlab.mat_height m)) {:op :size}))
 
@@ -80,10 +79,6 @@
   [m path]
   (native #(cpp/cvlab.mat_save m (str path)) {:op :save :path path}))
 
-(defn ->image "A QImage handle holding a copy of m." [m] (native #(cpp/cvlab.mat_to_image m) {:op :->image}))
-
-(defn <-image "A Mat handle holding a copy of the QImage handle img." [img] (native #(cpp/cvlab.image_to_mat img) {:op :<-image}))
-
 ;; ---- ops: Mat in, new Mat out (the input is not released) -----------------------------
 
 (defn gray [m] (native #(cpp/cvlab.mat_gray m) {:op :gray}))
@@ -94,18 +89,6 @@
   (native #(cpp/cvlab.mat_canny m (cpp/cast cpp/double lo) (cpp/cast cpp/double hi)) {:op :canny}))
 
 (defn threshold [m t] (native #(cpp/cvlab.mat_threshold m (cpp/cast cpp/double t)) {:op :threshold}))
-
-;; ---- the same ops on QImage handles --------------------------------------------------
-
-(defn image-gray [img] (native #(cpp/cvlab.gray img) {:op :gray}))
-
-(defn image-blur [img k] (native #(cpp/cvlab.blur img (cpp/cast cpp/int k)) {:op :blur}))
-
-(defn image-canny [img lo hi]
-  (native #(cpp/cvlab.canny img (cpp/cast cpp/double lo) (cpp/cast cpp/double hi)) {:op :canny}))
-
-(defn image-threshold [img t]
-  (native #(cpp/cvlab.threshold img (cpp/cast cpp/double t)) {:op :threshold}))
 
 ;; ---- detection -----------------------------------------------------------------------
 
