@@ -1,0 +1,15 @@
+--- jank -I src --module-path src --build-dir build compile-module lib.core
+exit status: 0
+--- jank -I src --module-path src --build-dir build run-main control
+greeting size: 5
+exit status: 0
+--- jank -I src --module-path src --build-dir build run-main app
+__dso_handle at 0x7fd5fa951000, reserved 5157 MiB around it
+JIT session error: In graph build/x86_64-unknown-linux-gnu-e40b46607e3012c7670e4936dea542e6e0fe894071edb853bbaddd3a65e08a8b/lib/core.o, section .text.startup: relocation target 0x7fd5fa950ffc (__dso_handle:0x7fd5fa951000 + 0xfffffffffffffffc) is out of range of Delta32 fixup at address 0x7fd5fa951000 (<anonymous block> @ 0x7fd53a8ae000 + 0x33)
+─ runtime/uncaught-exception ───────────────────────────────────────────────────
+error: Failed to find symbol: 'jank_load_lib_core'
+exit status: 1
+--- jank -I src --module-path src --build-dir build run-main app
+__dso_handle at 0x7f23d766f000, reserved 5157 MiB around it
+greeting size: 5
+exit status: 0

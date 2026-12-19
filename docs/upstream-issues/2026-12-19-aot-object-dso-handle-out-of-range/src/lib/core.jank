@@ -1,0 +1,4 @@
+(ns lib.core
+  (:include "lib/state.hpp"))
+
+(defn greeting [] (cpp/.size cpp/demo.greeting))

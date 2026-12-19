@@ -1,0 +1,6 @@
+(ns app
+  (:require [crowd]
+            [lib.core :as lib]))
+
+(defn -main [& _]
+  (println "greeting size:" (lib/greeting)))

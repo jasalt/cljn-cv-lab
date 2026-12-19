@@ -15,7 +15,8 @@ rm -rf "$TMPDIR"; mkdir -p "$TMPDIR"
 trap 'rm -rf "$TMPDIR"' EXIT
 # One module cache per target: loading cljn_qt/resource.o from a cache
 # written by another target's build fails in the JIT linker (Delta32
-# relocation to __dso_handle out of range), reproducibly. See bd memory.
+# relocation to __dso_handle out of range), reproducibly. See
+# docs/upstream-issues/2026-12-19-aot-object-dso-handle-out-of-range.
 "$JANK" -O"$OPT" "${jank_flags[@]}" --module-path "$module_path" \
   --build-dir "target/_cache/$name" compile "cvlab.$name" --name "$name"
 echo "built target/$name"

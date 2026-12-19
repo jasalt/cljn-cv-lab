@@ -1,0 +1,5 @@
+(ns control
+  (:require [lib.core :as lib]))
+
+(defn -main [& _]
+  (println "greeting size:" (lib/greeting)))

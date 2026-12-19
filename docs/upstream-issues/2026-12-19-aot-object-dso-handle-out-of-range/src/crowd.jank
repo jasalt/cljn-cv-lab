@@ -1,0 +1,34 @@
+(ns crowd
+  "Fills the free address space within 3 GiB of __dso_handle with PROT_NONE
+   reservations, so the JIT's next allocation lands more than 2 GiB from it.
+   It stands in for a large JIT working set (Qt headers, many modules)."
+  (:include "cstdio" "cstdint" "sys/mman.h"))
+
+(cpp/raw "extern \"C\" void *__dso_handle;
+namespace crowd {
+inline long long fill() {
+  auto const dso = reinterpret_cast<std::uintptr_t>(&__dso_handle);
+  auto const lo = dso - (3ull << 30), hi = dso + (3ull << 30);
+  long long filled = 0;
+  std::uintptr_t prev_end = 0;
+  auto *maps = std::fopen(\"/proc/self/maps\", \"r\");
+  char line[512];
+  while(std::fgets(line, sizeof line, maps)) {
+    unsigned long long start, end;
+    if(std::sscanf(line, \"%llx-%llx\", &start, &end) != 2) continue;
+    auto const gap_start = prev_end > lo ? prev_end : lo;
+    auto const gap_end = start < hi ? start : hi;
+    if(prev_end && gap_start < gap_end
+       && mmap(reinterpret_cast<void *>(gap_start), gap_end - gap_start, PROT_NONE,
+               MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE, -1, 0)
+            != MAP_FAILED)
+      filled += gap_end - gap_start;
+    prev_end = end;
+  }
+  std::fclose(maps);
+  std::printf(\"__dso_handle at %p, reserved %lld MiB around it\\n\", (void *)dso, filled >> 20);
+  std::fflush(stdout);
+  return filled;
+} }")
+
+(def filled (cpp/crowd.fill))
