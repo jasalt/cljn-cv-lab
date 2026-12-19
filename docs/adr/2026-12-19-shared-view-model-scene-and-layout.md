@@ -1,7 +1,7 @@
 # ADR: Shared view model, scene format and layout constants
 
 - Date: 2026-12-19
-- Status: Accepted, not implemented
+- Status: Implemented
 - Parent: [gui-shells-and-shared-core](2026-12-19-gui-shells-and-shared-core.md)
 
 ## Context
@@ -138,4 +138,7 @@ Core tests (flavour `core`):
 
 ## Implementation notes
 
-(Fill in while implementing.)
+`cli/default-source` is shared by argument parsing and the source list.
+`layout/canvas` is the minimum size map (`:width`, `:height`). The panel
+uses operation defaults for missing parameters. Core scene, view-model and
+pipeline tests passed without cljn-qt; all five Qt tests passed offscreen.

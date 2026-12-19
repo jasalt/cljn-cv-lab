@@ -1,0 +1,39 @@
+(ns cvlab.scene-test
+  (:require [cvlab.scene :as scene]
+            [cvlab.vision :as cv]))
+
+(defonce failures (atom []))
+(defn- check [label ok] (when-not ok (swap! failures conj label)) ok)
+
+(defn- thrown [f]
+  (try (f) nil (catch cpp/jank.runtime.object_ref e (or (ex-message e) "thrown"))))
+
+(defn- near? [a b] (< (abs (- a b)) 0.001))
+
+(defn -main [& _]
+  (check "colors" (= [[255 0 170] [18 171 239] nil nil]
+                     (mapv scene/parse-color ["#F0a" "#12abEF" "red" "#abcd"])))
+  (check "empty canvas" (zero? (:width (scene/fit 40 30 0 0))))
+  (let [f (scene/fit 640 480 800 400)]
+    (check "fit: height limits, centred" (and (near? 400.0 (:height f)) (near? 533.333 (:width f)) (near? 0.8333 (:scale f))
+                                              (near? 133.333 (:x f)) (near? 0.0 (:y f)))))
+  (let [f (scene/fit 100 100 300 300)]
+    (check "fit: upscales" (and (near? 3.0 (:scale f)) (near? 0.0 (:x f)))))
+  (let [blank (cv/blank 40 30 255 0 0)]
+    (check "stretch" (= 80.0 (:width (scene/image-rect [:image blank {:fit :stretch}] 80 30))))
+    (check "contain" (= 20.0 (:x (scene/image-rect [:image blank] 80 30))))
+    (check "validate accepts every command"
+           (nil? (thrown #(scene/validate [[:background "#101010"] [:image blank] [:image blank {:fit :stretch}]
+                                            [:polyline "#fff" 2 [[0 0] [5 5]]] [:text "#fff" 12 [1 2] "hi"]]))))
+    (check "validate: unknown" (re-find #"unknown command" (str (thrown #(scene/validate [[:blob]])))))
+    (check "validate: image needs a Mat" (re-find #"cv::Mat" (str (thrown #(scene/validate [[:image "x"]])))))
+    (check "validate: fit value" (re-find #":fit" (str (thrown #(scene/validate [[:image blank {:fit :zoom}]])))))
+    (check "validate: color" (re-find #"invalid color" (str (thrown #(scene/validate [[:text "nope" 12 [0 0] "x"]])))))
+    (check "validate: text size" (re-find #"size" (str (thrown #(scene/validate [[:text "#fff" 0 [0 0] "x"]])))))
+    (check "validate: index in data" (= 1 (:index (try (scene/validate [[:background "#fff"] [:blob]])
+                                                       (catch cpp/jank.runtime.object_ref e (ex-data e))))))
+    (cv/release! blank)
+    (check "validate: released image" (re-find #"released" (str (thrown #(scene/validate [[:image blank]]))))))
+  (if (empty? @failures)
+    (println "scene format, fit and validation passed")
+    (throw (ex-info "scene test failed" {:failures @failures}))))

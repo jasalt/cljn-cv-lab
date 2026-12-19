@@ -1,0 +1,14 @@
+(ns cvlab.cli)
+
+(def default-source {:kind :pattern :width 640 :height 480})
+
+(defn parse-args
+  "--pattern | --camera N | --file PATH  ->  source spec."
+  [args]
+  (loop [[a b & more :as args] args spec default-source]
+    (cond
+      (empty? args) spec
+      (= a "--pattern") (recur (rest args) default-source)
+      (= a "--camera") (recur more {:kind :camera :index (parse-long (str b))})
+      (= a "--file") (recur more {:kind :file :path b})
+      :else (throw (ex-info (str "usage: [--pattern | --camera N | --file PATH], got " a) {:arg a})))))

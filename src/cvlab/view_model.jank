@@ -1,0 +1,63 @@
+(ns cvlab.view-model
+  (:require [cvlab.cli :as cli]
+            [cvlab.layout :as layout]
+            [cvlab.pipeline :as p]
+            [cvlab.scene :as scene]
+            [cvlab.vision :as cv]))
+
+(defn status-text [{:keys [spec fps proc-ms frames error worker last-snapshot]} current]
+  (str (case (:kind spec)
+         :pattern "test pattern"
+         :camera (str "camera " (:index spec 0))
+         :file (str "file " (:path spec))
+         "no source")
+       (when worker
+         (str " · " (format "{:.1f}" (double fps)) " fps · pipeline "
+              (format "{:.1f}" (double proc-ms)) " ms · " frames " frames"))
+       (when-let [n (some-> current :shapes seq count)] (str " · " n " detected"))
+       (when last-snapshot (str " · saved " last-snapshot))
+       (when error (str " · error: " error))))
+
+(defn- shape->commands
+  "Overlay shapes are in frame pixels; `t` is the canvas fit of that frame."
+  [{:keys [scale x y]} {:keys [kind width height label color] sx :x sy :y :or {color (:overlay layout/colors)}}]
+  (when (= :rect kind)
+    (let [pt (fn [ix iy] [(+ x (* ix scale)) (+ y (* iy scale))])
+          x1 (+ sx width) y1 (+ sy height)]
+      (cond-> [[:polyline color (:line-width layout/overlay) [(pt sx sy) (pt x1 sy) (pt x1 y1) (pt sx y1) (pt sx sy)]]]
+        label (conj [:text color (:label-size layout/overlay) (let [[tx ty] (pt sx sy)] [(+ tx 3) (max (:label-size layout/overlay) (- ty 4))]) label])))))
+
+(defn frame-scene
+  "Canvas handler: the frame on screen, then its shapes, or the error when
+   there is no frame."
+  [state current w h]
+  (if-let [{:keys [frame shapes]} current]
+    (let [{iw :width ih :height} (cv/size frame)
+          t (scene/fit iw ih w h)]
+      (into [[:background (:frame-bg layout/colors)] [:image frame]]
+            (mapcat #(shape->commands t %))
+            shapes))
+    [[:background (:canvas-bg layout/colors)]
+     [:text (:placeholder-text layout/colors) 16 [16 32]
+      (if-let [e (:error state)] (str (:no-source layout/text) e) (:no-frame layout/text))]]))
+
+(defn source-items [extra]
+  (into [{:text "Test pattern" :value cli/default-source}
+         {:text "Camera 0" :value {:kind :camera :index 0}}]
+        (map (fn [spec] {:text (str "File: " (:path spec)) :value spec}))
+        extra))
+
+(def add-items
+  (vec (for [[op {:keys [label]}] (sort-by key p/specs)] {:text (or label (name op)) :value op})))
+
+(defn panel-model [steps]
+  (vec (map-indexed
+        (fn [i s]
+          (let [k (p/step-key s i)
+                {:keys [label defaults params]} (get p/specs (:op s))]
+            {:key k :label (or label (name (:op s))) :on? (p/on? s)
+             :params (mapv (fn [{:keys [key min] :as param}]
+                             (assoc param :id (str "step-" k "-" (name key))
+                                    :value (get s key (get defaults key min))))
+                           params)}))
+        steps)))

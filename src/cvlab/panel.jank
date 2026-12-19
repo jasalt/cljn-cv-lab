@@ -8,45 +8,40 @@
    add-op (combo), add (button)."
   (:require [cljn-qt.core :as qt]
             [cljn-qt.ui :as ui]
+            [cvlab.layout :as layout]
+            [cvlab.view-model :as vm]
             [cvlab.pipeline :as p]))
 
-(defn- param-row [k s {:keys [key label min max]} on-change]
-  (let [v (get s key min)
-        id (str "step-" k "-" (name key))]
-    [:QWidget {:key key :layout [:hbox {:spacing 6 :margins 0}]}
+(defn- param-row [k on? {:keys [key label min max id value]} on-change]
+  [:QWidget {:key key :layout [:hbox {:spacing (:spacing layout/side) :margins 0}]}
      [:QLabel {:text label :minimum-width 18}]
      [:QSlider {:object-name id :orientation :horizontal :stretch 1
-                :minimum min :maximum max :value v :enabled (p/on? s)
+                :minimum min :maximum max :value value :enabled on?
                 :quiet #{:value}
                 :on {:value-changed (on-change k key)}}]
-     [:QLabel {:object-name (str id "-value") :text (str v) :minimum-width 28}]]))
+     [:QLabel {:object-name (str id "-value") :text (str value) :minimum-width 28}]])
 
-(defn- step-view [i s {:keys [on-toggle on-param on-remove]}]
-  (let [k (p/step-key s i)
-        spec (get p/specs (:op s))]
-    [:QWidget {:key k :layout [:vbox {:spacing 2 :margins 0}]}
-     [:QWidget {:layout [:hbox {:spacing 6 :margins 0}]}
+(defn- step-view [{k :key :keys [label on? params]} {:keys [on-toggle on-param on-remove]}]
+  [:QWidget {:key k :layout [:vbox {:spacing 2 :margins 0}]}
+     [:QWidget {:layout [:hbox {:spacing (:spacing layout/side) :margins 0}]}
       [:QCheckBox {:object-name (str "step-" k "-on")
-                   :text (or (:label spec) (name (:op s)))
-                   :checked (p/on? s) :quiet #{:checked} :stretch 1
+                   :text label
+                   :checked on? :quiet #{:checked} :stretch 1
                    :on {:toggled (on-toggle k)}}]
-      [:QPushButton {:object-name (str "step-" k "-remove") :text "×" :maximum-width 28
+      [:QPushButton {:object-name (str "step-" k "-remove") :text (:remove layout/text) :maximum-width 28
                      :on {:clicked (on-remove k)}}]]
-     (for [param (:params spec)] (param-row k s param on-param))]))
-
-(def ^:private add-items
-  (vec (for [[op {:keys [label]}] (sort-by key p/specs)] {:text (or label (name op)) :value op})))
+     (for [param params] (param-row k on? param on-param))])
 
 (defn view
   "The panel description for the current pipeline. `h` is the handler set
    from `handlers`: stable closures, so unchanged branches skip reconciliation."
   [{:keys [on-add] :as h}]
-  [:QWidget {:layout [:vbox {:spacing 6 :margins 0}] :object-name "panel"}
-   [:QLabel {:text "Pipeline"}]
-   (map-indexed (fn [i s] (step-view i s h)) @p/pipeline)
-   [:QWidget {:layout [:hbox {:spacing 6 :margins 0}]}
-    [:QComboBox {:id :add-op :object-name "add-op" :items add-items :stretch 1}]
-    [:QPushButton {:object-name "add" :text "+ add" :on {:clicked on-add}}]]
+  [:QWidget {:layout [:vbox {:spacing (:spacing layout/side) :margins 0}] :object-name "panel"}
+   [:QLabel {:text (:pipeline layout/text)}]
+   (map #(step-view % h) (vm/panel-model @p/pipeline))
+   [:QWidget {:layout [:hbox {:spacing (:spacing layout/side) :margins 0}]}
+    [:QComboBox {:id :add-op :object-name "add-op" :items vm/add-items :stretch 1}]
+    [:QPushButton {:object-name "add" :text (:add layout/text) :on {:clicked on-add}}]]
    [:QWidget {:stretch 1}]])
 
 (defn handlers

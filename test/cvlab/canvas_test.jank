@@ -7,6 +7,7 @@
   (:require [cljn-qt.core :as qt]
             [cljn-qt.resource :as r]
             [cljn-qt.test :as t]
+            [cvlab.scene :as scene]
             [cvlab.canvas :as canvas]
             [cvlab.vision :as cv])
   (:include "cljn_qt/native.hpp" "QImage" "QWidget"))
@@ -28,9 +29,6 @@ inline int count(long long id, QString const &c) {
 (defonce failures (atom []))
 (defn- check [label ok] (when-not ok (swap! failures conj label)) ok)
 
-(defn- thrown [f]
-  (try (f) nil (catch cpp/jank.runtime.object_ref e (or (ex-message e) "thrown"))))
-
 (defn- steps [ms & fs]
   (if (empty? fs)
     (qt/stop!)
@@ -45,28 +43,7 @@ inline int count(long long id, QString const &c) {
 (defonce handler-result (atom []))
 (defn draw [_ _ _] @handler-result)
 
-(defn- near? [a b] (< (abs (- a b)) 0.001))
-
 (defn -main [& _]
-  ;; Pure parts.
-  (let [f (canvas/fit 640 480 800 400)]
-    (check "fit: height limits, centred" (and (near? 400.0 (:height f)) (near? 533.333 (:width f)) (near? 0.8333 (:scale f))
-                                              (near? 133.333 (:x f)) (near? 0.0 (:y f)))))
-  (let [f (canvas/fit 100 100 300 300)]
-    (check "fit: upscales" (and (near? 3.0 (:scale f)) (near? 0.0 (:x f)))))
-  (let [blank (cv/blank 40 30 255 0 0)]
-    (check "validate accepts every command"
-           (nil? (thrown #(canvas/validate [[:background "#101010"] [:image blank] [:image blank {:fit :stretch}]
-                                            [:polyline "#fff" 2 [[0 0] [5 5]]] [:text "#fff" 12 [1 2] "hi"]]))))
-    (check "validate: unknown" (re-find #"unknown command" (str (thrown #(canvas/validate [[:blob]])))))
-    (check "validate: image needs a Mat" (re-find #"cv::Mat" (str (thrown #(canvas/validate [[:image "x"]])))))
-    (check "validate: fit value" (re-find #":fit" (str (thrown #(canvas/validate [[:image blank {:fit :zoom}]])))))
-    (check "validate: color" (re-find #"invalid color" (str (thrown #(canvas/validate [[:text "nope" 12 [0 0] "x"]])))))
-    (check "validate: text size" (re-find #"size" (str (thrown #(canvas/validate [[:text "#fff" 0 [0 0] "x"]])))))
-    (check "validate: index in data" (= 1 (:index (try (canvas/validate [[:background "#fff"] [:blob]])
-                                                       (catch cpp/jank.runtime.object_ref e (ex-data e))))))
-    (cv/release! blank)
-    (check "validate: released image" (re-find #"released" (str (thrown #(canvas/validate [[:image blank]]))))))
   (let [base (+ (cv/live-count) (r/live-count))
         red (cv/blank 40 30 255 0 0)
         live0 (+ (cv/live-count) (r/live-count))]
@@ -84,7 +61,7 @@ inline int count(long long id, QString const &c) {
                  (check "image not copied or leaked" (= live0 (+ (cv/live-count) (r/live-count))))
                  (cpp/cvlab_canvas_test.save c "target/canvas-image.png")
                  ;; Overlay in image space: a box around the whole 40x30 image.
-                 (let [{:keys [scale x y]} (canvas/fit 40 30 400 200)
+                 (let [{:keys [scale x y]} (scene/fit 40 30 400 200)
                        pt (fn [ix iy] [(+ x (* ix scale)) (+ y (* iy scale))])]
                    (reset! handler-result
                            [[:image red]

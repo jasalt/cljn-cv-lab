@@ -1,0 +1,74 @@
+(ns cvlab.scene
+  (:require [clojure.string]
+            [cvlab.vision :as cv]))
+
+(defn- fail [msg ctx] (throw (ex-info (str "canvas: " msg) ctx)))
+
+(defn- finite? [x] (and (number? x) (not (NaN? x)) (not (infinite? x))))
+
+(defn fit
+  "Where an iw x ih image lands in a w x h widget when scaled to fit with its
+   aspect ratio kept: {:scale :x :y :width :height}, centred. Image
+   coordinates map to widget coordinates as (x*scale + :x, y*scale + :y)."
+  [iw ih w h]
+  (let [s (if (and (pos? iw) (pos? ih)) (min (/ (double w) iw) (/ (double h) ih)) 1.0)
+        dw (* iw s) dh (* ih s)]
+    {:scale s :x (/ (- w dw) 2.0) :y (/ (- h dh) 2.0) :width dw :height dh}))
+
+(defn image-rect [[_ m opts] w h]
+  (if (= :stretch (:fit opts))
+    {:x 0.0 :y 0.0 :width (double w) :height (double h)}
+    (let [{:keys [width height]} (cv/size m)] (fit width height w h))))
+
+(defn parse-color [s]
+  (when (and (string? s) (re-matches #"#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?" s))
+    (let [nibble (fn [c] (clojure.string/index-of "0123456789abcdef" (clojure.string/lower-case (str c))))
+          rgb (map nibble (rest s))]
+      (if (= 4 (count s))
+        (mapv #(* 17 %) rgb)
+        (mapv (fn [[a b]] (+ (* 16 a) b)) (partition 2 rgb))))))
+
+(defn- check-color! [c ctx]
+  (when-not (parse-color c)
+    (fail "invalid color" (assoc ctx :color c))))
+
+(defn- check-point! [p ctx]
+  (when-not (and (sequential? p) (= 2 (count p)) (every? finite? p))
+    (fail "expected [x y] with finite numbers" (assoc ctx :point p))))
+
+(defn- check-command! [index cmd]
+  (let [ctx {:index index :command cmd}]
+    (when-not (sequential? cmd) (fail "command must be a vector" ctx))
+    (case (first cmd)
+      :background (do (when-not (= 2 (count cmd)) (fail "expected [:background color]" ctx))
+                      (check-color! (second cmd) ctx))
+      :image (let [[_ m opts] cmd]
+               (when-not (<= 2 (count cmd) 3) (fail "expected [:image mat opts?]" ctx))
+               (when-not (cv/mat? m) (fail "image must be a cv::Mat handle" ctx))
+               (when (cv/released? m) (fail "image was released" ctx))
+               (when-not (contains? #{nil :contain :stretch} (:fit opts))
+                 (fail ":fit must be :contain or :stretch" ctx)))
+      :polyline (let [[_ c width points] cmd]
+                  (when-not (= 4 (count cmd)) (fail "expected [:polyline color width points]" ctx))
+                  (check-color! c ctx)
+                  (when-not (and (finite? width) (pos? width))
+                    (fail "width must be a positive finite number" ctx))
+                  (when-not (or (nil? points) (sequential? points))
+                    (fail "points must be a sequence of [x y]" ctx))
+                  (doseq [p points] (check-point! p ctx)))
+      :text (let [[_ c size at s] cmd]
+              (when-not (= 5 (count cmd)) (fail "expected [:text color size [x y] string]" ctx))
+              (check-color! c ctx)
+              (when-not (and (finite? size) (pos? size)) (fail "size must be a positive finite number" ctx))
+              (check-point! at ctx)
+              (when-not (string? s) (fail "text must be a string" ctx)))
+      (fail "unknown command" ctx))))
+
+(defn validate
+  "Throw ex-info ({:index :command}) for the first malformed command;
+   otherwise return cmds. nil is an empty list."
+  [cmds]
+  (when-not (or (nil? cmds) (sequential? cmds))
+    (fail "handler must return a vector of commands" {:result cmds}))
+  (doall (map-indexed check-command! cmds))
+  cmds)

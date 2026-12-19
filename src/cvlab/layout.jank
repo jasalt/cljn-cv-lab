@@ -1,0 +1,14 @@
+(ns cvlab.layout)
+
+(def window {:title "cljn-cv-lab" :width 1080 :height 640})
+
+(def side {:width 250 :spacing 6})
+
+(def canvas {:width 320 :height 240})
+
+(def colors {:canvas-bg "#202020" :frame-bg "#000000" :overlay "#ffcc00" :placeholder-text "#c0c0c0"})
+
+(def text {:source "Source:" :snapshot "Snapshot" :pipeline "Pipeline" :add "+ add" :remove "×"
+           :no-frame "No frame yet" :no-source "No source: "})
+
+(def overlay {:line-width 2 :label-size 14})

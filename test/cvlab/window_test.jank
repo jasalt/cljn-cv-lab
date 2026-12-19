@@ -9,6 +9,7 @@
             [cljn-qt.task :as task]
             [cljn-qt.test :as t]
             [cvlab.vision :as cv]
+            [cvlab.cli :as cli]
             [cvlab.main :as main]
             [cvlab.pipeline :as p])
   (:include "cljn_qt/native.hpp" "QImage" "QWidget" "QThread"))
@@ -72,7 +73,7 @@ inline void sleep_ms(int ms) { QThread::msleep(static_cast<unsigned long>(ms)); 
   (check "parse args" (= [{:kind :pattern :width 640 :height 480}
                           {:kind :camera :index 2}
                           {:kind :file :path "a.avi"}]
-                         [(main/parse-args []) (main/parse-args ["--camera" "2"]) (main/parse-args ["--file" "a.avi"])]))
+                         [(cli/parse-args []) (cli/parse-args ["--camera" "2"]) (cli/parse-args ["--file" "a.avi"])]))
   (reset! p/pipeline []) ; the default pipeline is covered by panel-test
   (let [frames0 (atom 0) live0 (atom 0) snap (atom nil)]
     (qt/run!

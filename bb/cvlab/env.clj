@@ -26,11 +26,12 @@
       (throw (ex-info "cljn-qt not found; set CLJN_QT_SRC" {:path src})))
     (str (fs/canonicalize src))))
 
-(defn command []
-  (let [qt (qt-src)]
-    (concat [(or (System/getenv "JANK") "jank") "-D" "QT_NO_KEYWORDS"]
-            (jank-flags (concat (pkg "--cflags" "--libs" "Qt6Widgets")
-                                (pkg "--cflags-only-I" "--libs-only-L" "opencv4")))
-            ["-lopencv_core" "-L" (str (fs/absolutize "target")) "-lcvlab" "-lcvlab_qt"
-             "-I" (str (fs/absolutize "src")) "-I" (str (fs/absolutize "native")) "-I" qt
-             "--module-path" (str "src:test:bench:" qt)])))
+(defn command [flavour]
+  (let [qt (when (= :qt flavour) (qt-src))]
+    (concat [(or (System/getenv "JANK") "jank")]
+            (when qt (concat ["-D" "QT_NO_KEYWORDS"] (jank-flags (pkg "--cflags" "--libs" "Qt6Widgets"))))
+            (jank-flags (pkg "--cflags-only-I" "--libs-only-L" "opencv4"))
+            ["-lopencv_core" "-L" (str (fs/absolutize "target")) "-lcvlab"
+             "-I" (str (fs/absolutize "src")) "-I" (str (fs/absolutize "native"))]
+            (when qt ["-lcvlab_qt" "-I" qt])
+            ["--module-path" (if qt (str "src:test:bench:" qt) "src:test")])))

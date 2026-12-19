@@ -1,0 +1,29 @@
+(ns cvlab.view-model-test
+  (:require [cvlab.pipeline :as p]
+            [cvlab.view-model :as vm]
+            [cvlab.vision :as cv]))
+
+(defn- check [label ok]
+  (when-not ok (throw (ex-info label {}))))
+
+(defn -main [& _]
+  (let [[faces gray blur canny] (vm/panel-model @p/pipeline)]
+    (check "panel" (and (not (:on? faces)) (= 3 (:value (first (:params faces))))
+                        (:on? gray) (= "gaussian blur" (:label blur))
+                        (= "step-1-k" (:id (first (:params blur))))
+                        (= [50 150] (mapv :value (:params canny))))))
+  (check "sources" (= ["test pattern" "camera 0" "file clip.avi"]
+                      (mapv #(vm/status-text {:spec (:value %)} nil)
+                            (vm/source-items [{:kind :file :path "clip.avi"}]))))
+  (check "status" (= "no source · saved a.png · error: bad"
+                     (vm/status-text {:last-snapshot "a.png" :error "bad"} nil)))
+  (check "placeholder" (= "No frame yet" (last (last (vm/frame-scene {} nil 80 60)))))
+  (check "error" (= "No source: bad" (last (last (vm/frame-scene {:error "bad"} nil 80 60)))))
+  (let [m (cv/blank 40 30 0 0 0)
+        rect {:kind :rect :x 1 :y 2 :width 3 :height 4 :label "face"}]
+    (try
+      (let [scene (vm/frame-scene {} {:frame m :shapes [rect rect]} 80 60)]
+        (check "order" (= [:background :image :polyline :text :polyline :text] (mapv first scene)))
+        (check "scaled" (= [2.0 4.0] (first (last (nth scene 2))))))
+      (finally (cv/release! m))))
+  (println "view model passed"))
