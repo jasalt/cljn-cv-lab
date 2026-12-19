@@ -1,0 +1,103 @@
+(ns imgui-overlay.overlay-test
+  (:require [imgui.ui :as ui]
+            [imgui.staging.ui :as uix]
+            [imgui-overlay.harness :as h]))
+
+(defonce failures (atom []))
+(defn- check [label ok] (when-not ok (swap! failures conj label)) ok)
+
+(defn- thrown [f]
+  (try (f) nil (catch cpp/jank.runtime.object_ref e (or (ex-message e) "thrown"))))
+
+(defn- click-widget
+  "Lay the widget out, then click it (at its centre, or at `(at centre)`).
+  Returns [position results]."
+  ([f] (click-widget f identity))
+  ([f at]
+   (let [centre (atom nil)
+         run    (fn [] (let [r (f)] (reset! centre (h/item-center)) r))]
+     (h/frame run)
+     (h/frame run)
+     (let [pos (at @centre)]
+       [pos (h/click! pos run)]))))
+
+(defn- near-left [[x y]] [(- x 200) y])
+
+(defn on-change-unit []
+  ;; Same return values as upstream, with and without a callback.
+  (check "checkbox returns the value, as upstream"
+         (= [true false]
+            [(h/frame #(ui/checkbox {:label "a" :checked? true}))
+             (h/frame #(uix/checkbox {:label "a" :checked? false :on-change identity}))]))
+  (check "radio-button returns active?, as upstream"
+         (= [true false]
+            [(h/frame #(uix/radio-button {:label "r" :active? true}))
+             (h/frame #(uix/radio-button {:label "r" :active? false}))]))
+  (check "input-text 2-arity as upstream" (= "abc" (h/frame #(uix/input-text "t" "abc"))))
+  (let [seen (atom [])
+        [_ results] (click-widget #(uix/checkbox {:label "c" :checked? false
+                                                  :on-change (fn [v] (swap! seen conj v))}))]
+    (check "checkbox on-change fires once with the new value" (= [true] @seen))
+    (check "checkbox keeps returning its argument" (= [false false true] (mapv boolean results))))
+  (let [seen (atom 0)]
+    (click-widget #(uix/radio-button {:label "r2" :active? false :on-change (fn [] (swap! seen inc))}))
+    (check "radio-button on-change fires once" (= 1 @seen)))
+  (let [seen (atom [])
+        [centre _] (click-widget #(uix/slider-int {:label "s" :value 5 :min 0 :max 10
+                                                  :on-change (fn [v] (swap! seen conj v))})
+                                 near-left)]
+    (check "slider-int returns the value unchanged without input"
+           (= 5 (h/frame #(uix/slider-int {:label "s" :value 5 :min 0 :max 10}))))
+    (check "slider-int on-change fires on drag" (seq @seen))
+    (check "slider-int stays in range" (every? #(<= 0 % 10) @seen)))
+  (let [seen (atom [])]
+    (click-widget #(uix/slider-float {:label "f" :value 0.5 :min 0.0 :max 1.0
+                                      :on-change (fn [v] (swap! seen conj v))})
+                 near-left)
+    (check "slider-float on-change fires with floats" (and (seq @seen) (every? #(<= 0.0 % 1.0) @seen))))
+  (let [seen (atom [])]
+    (h/frame #(uix/input-text {:label "i" :text "x" :on-change (fn [v] (swap! seen conj v))}))
+    (check "input-text on-change silent without edits" (empty? @seen))))
+
+(defn scopes-unit []
+  (h/frame
+   (fn []
+     (let [id0 (h/id-depth)]
+       (uix/with-id "a" (check "with-id pushes" (= (inc id0) (h/id-depth))))
+       (check "with-id pops" (= id0 (h/id-depth)))
+       (check "with-id returns the body value" (= 7 (uix/with-id 1 7)))
+       (check "with-id pops when the body throws"
+              (and (thrown #(uix/with-id "b" (throw (ex-info "boom" {}))))
+                   (= id0 (h/id-depth))))
+       (let [d0 (h/disabled-depth)]
+         (uix/with-disabled true (check "with-disabled pushes" (= (inc d0) (h/disabled-depth))))
+         (check "with-disabled pops" (= d0 (h/disabled-depth)))
+         (check "with-disabled pops when the body throws"
+                (and (thrown #(uix/with-disabled false (throw (ex-info "boom" {}))))
+                     (= d0 (h/disabled-depth)))))))))
+
+(defn combo-unit []
+  (let [items [{:text "Alpha" :value :a} {:text "Beta" :value :b}]]
+    (check "combo returns the current value"
+           (= :b (h/frame #(uix/combo {:label "c" :items items :value :b}))))
+    (check "combo with an unknown value is allowed"
+           (= :zzz (h/frame #(uix/combo {:label "c" :items items :value :zzz}))))
+    (let [seen (atom [])
+          f    #(uix/combo {:label "pick" :items items :value :a
+                            :on-change (fn [v] (swap! seen conj v))})
+          [[x y] _] (click-widget f)]
+      ;; the click opened the popup: the second item sits one row lower
+      (h/frame f)
+      (h/click! [x (+ y 40)] f)
+      (check "combo on-change fires once with the picked value" (= [:b] @seen)))))
+
+(defn -main [& _]
+  (h/init!)
+  (try
+    (on-change-unit)
+    (scopes-unit)
+    (combo-unit)
+    (finally (h/shutdown!)))
+  (if (empty? @failures)
+    (println "jank-imgui overlay passed")
+    (throw (ex-info "overlay test failed" {:failures @failures}))))

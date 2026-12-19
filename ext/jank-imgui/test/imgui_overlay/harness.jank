@@ -1,0 +1,89 @@
+(ns imgui-overlay.harness
+  "Headless Dear ImGui context for tests: no window, GL or backend.
+  Drive frames and simulated mouse input, then inspect the results."
+  (:require [imgui.ui :as ui])
+  (:include "imgui.h"
+            "imgui_internal.h"))
+
+(cpp/raw "
+namespace imgui_overlay::harness {
+  inline int last_vertices = 0;
+
+  inline void init(int w, int h) {
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.DisplaySize = ImVec2((float)w, (float)h);
+    io.DeltaTime = 1.0f / 60.0f;
+    unsigned char* px = nullptr;
+    int fw = 0, fh = 0;
+    io.Fonts->GetTexDataAsRGBA32(&px, &fw, &fh);
+  }
+
+  inline void shutdown() { ImGui::DestroyContext(); }
+
+  inline void begin_frame() { ImGui::NewFrame(); }
+
+  inline void end_frame() {
+    ImGui::Render();
+    ImDrawData* d = ImGui::GetDrawData();
+    last_vertices = 0;
+    for (int i = 0; i < d->CmdListsCount; i++) last_vertices += d->CmdLists[i]->VtxBuffer.Size;
+  }
+
+  inline void mouse(float x, float y, bool down) {
+    ImGuiIO& io = ImGui::GetIO();
+    io.AddMousePosEvent(x, y);
+    io.AddMouseButtonEvent(0, down);
+  }
+
+  inline void chars(jtl::immutable_string const& s) { ImGui::GetIO().AddInputCharactersUTF8(s.c_str()); }
+
+  inline int id_depth() { return ImGui::GetCurrentWindow()->IDStack.Size; }
+  inline int disabled_depth() { return ImGui::GetCurrentContext()->DisabledStackSize; }
+}")
+
+(defn init!
+  ([] (init! 800 600))
+  ([w h] (cpp/imgui_overlay.harness.init (int w) (int h))))
+
+(defn shutdown! [] (cpp/imgui_overlay.harness.shutdown))
+
+(defn frame
+  "Run `f` inside one ImGui frame and a full-screen window. Returns its value."
+  [f]
+  (cpp/imgui_overlay.harness.begin_frame)
+  (let [result (atom nil)]
+    (try
+      (ui/with-window {:name "harness" :pos [0 0] :size [800 600]
+                       :window-flags #{:no-title-bar :no-saved-settings :no-move :no-resize}}
+        (reset! result (f)))
+      (finally (cpp/imgui_overlay.harness.end_frame)))
+    @result))
+
+(defn vertices
+  "Vertices emitted by the last frame."
+  []
+  (int cpp/imgui_overlay.harness.last_vertices))
+
+(defn item-center
+  "Centre of the last item. Call inside the frame fn."
+  []
+  (let [[x0 y0] (ui/vec2-> (cpp/ImGui.GetItemRectMin))
+        [x1 y1] (ui/vec2-> (cpp/ImGui.GetItemRectMax))]
+    [(/ (+ x0 x1) 2.0) (/ (+ y0 y1) 2.0)]))
+
+(defn id-depth [] (int (cpp/imgui_overlay.harness.id_depth)))
+(defn disabled-depth [] (int (cpp/imgui_overlay.harness.disabled_depth)))
+
+(defn mouse! [[x y] down?]
+  (cpp/imgui_overlay.harness.mouse (float x) (float y) (boolean down?)))
+
+(defn chars! [s] (cpp/imgui_overlay.harness.chars s))
+
+(defn click!
+  "Simulated click at `pos` over three frames, running `f` in each.
+  Returns the vector of frame results."
+  [pos f]
+  (mapv (fn [down?] (mouse! pos down?) (frame f))
+        [false true false]))
