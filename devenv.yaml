@@ -1,8 +1,7 @@
-# Same nixpkgs revision as ../clojurenative/flake.lock (and ../cljn-qt, ../jank-synth):
+# Same nixpkgs revision as the pinned ClojureNative flake:
 # ClojureNative, Qt and OpenCV then share one glibc, so the JIT loads them directly.
 inputs:
   nixpkgs:
     url: github:NixOS/nixpkgs/02f5696b0e6097e589076d886b317b83ff0437d7
   jank:
-    # A checkout of https://github.com/clojurenative/clojurenative next to this one.
-    url: git+file:../clojurenative
+    url: git+https://github.com/clojurenative/clojurenative.git?rev=5756c34b441a5349dd72b195f1203588ba2bc859&submodules=1

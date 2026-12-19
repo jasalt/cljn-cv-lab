@@ -19,7 +19,7 @@ with the pipeline panel on the right.)
 ## Layout
 
 ```
-../clojurenative  ../cljn-qt  cljn-cv-lab/
+                  ../cljn-qt  cljn-cv-lab/
                                ├─ native/cvlab/cvlab.{hpp,cpp}  # all OpenCV code -> target/libcvlab.so
                                ├─ src/cvlab/vision.jank         # sources + ops on Mat handles, ex-info errors
                                ├─ src/cvlab/pipeline.jank       # pipeline atom, defmulti steps, run-pipeline
@@ -38,8 +38,21 @@ and videoio stay inside `libcvlab.so`, so the JIT parses little OpenCV
 
 ## Running
 
-Everything runs inside `devenv shell`. ClojureNative, Qt 6.11 and OpenCV 4.13
-come from one nixpkgs pin.
+Check out [cljn-qt](https://github.com/jasalt/cljn-qt) at `../cljn-qt` or
+set `CLJN_QT_SRC` to its `src` directory. `devenv shell` fetches ClojureNative
+from the upstream Git revision pinned in `devenv.yaml` and `devenv.lock`,
+including its submodules. No local compiler checkout is required.
+ClojureNative, Qt 6.11 and OpenCV 4.13 use the same nixpkgs revision.
+
+To work on the compiler locally, use a checkout with initialized submodules:
+
+```sh
+devenv --override-input jank 'git+file:../clojurenative?submodules=1' shell
+```
+
+The override can rewrite `devenv.lock`. After leaving the local shell, run
+`devenv update jank` to restore the upstream pin before committing. Run
+`bb clean` when switching compilers to avoid reusing old AOT binaries.
 
 ```sh
 devenv shell -- bb dev                 # JIT + nREPL (.nrepl-port), test pattern

@@ -41,14 +41,20 @@
         "nixpkgs": "nixpkgs"
       },
       "locked": {
+        "lastModified": 1797542213,
+        "narHash": "sha256-m4kxhSSGHE7ystsTGh9slHKlei1WuA0lWftFqYig1pA=",
         "ref": "refs/heads/main",
+        "rev": "5756c34b441a5349dd72b195f1203588ba2bc859",
+        "revCount": 5134,
         "submodules": true,
         "type": "git",
-        "url": "file:../clojurenative"
+        "url": "https://github.com/clojurenative/clojurenative.git"
       },
       "original": {
+        "rev": "5756c34b441a5349dd72b195f1203588ba2bc859",
+        "submodules": true,
         "type": "git",
-        "url": "file:../clojurenative"
+        "url": "https://github.com/clojurenative/clojurenative.git"
       }
     },
     "nixpkgs": {
