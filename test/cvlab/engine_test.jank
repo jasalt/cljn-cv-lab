@@ -1,5 +1,6 @@
 (ns cvlab.engine-test
   (:require [cvlab.engine :as engine]
+            [cvlab.pipeline :as p]
             [cvlab.vision :as cv]))
 
 (defn- check [label ok]
@@ -32,6 +33,16 @@
       (until! "gray" #(= 1 (cv/channels (:frame @engine/current))))
       (intern 'cvlab.engine 'process (fn [_] (throw (ex-info "boom" {}))))
       (until! "error" #(= "process: boom" (:error @engine/state)))
+      (p/set-step! :invalid-call (fn [m opts] ((:missing opts) m)))
+      (intern 'cvlab.engine 'process
+              (fn [m] (p/run m [{:op :gray} {:op :invalid-call}])))
+      (until! "invalid step call reported"
+              #(re-find #"Invalid call" (or (:error @engine/state) "")))
+      (check "worker survives invalid call" (:worker @engine/state))
+      (intern 'cvlab.engine 'process (fn [m] (p/run m [{:op :blur :k "x"}])))
+      (until! "invalid native argument reported"
+              #(let [e (:error @engine/state)] (and e (not (re-find #"Invalid call" e)))))
+      (check "worker survives invalid native argument" (:worker @engine/state))
       (intern 'cvlab.engine 'process identity)
       (until! "recovery" #(nil? (:error @engine/state)))
       (engine/start! {:kind :file :path "target/missing-engine-video.avi"})

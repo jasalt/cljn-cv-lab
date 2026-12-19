@@ -7,7 +7,8 @@
    `swap!` it from the REPL or the side panel; the next frame uses it.
    Add an op with `(defmethod step :my-op [img s] ...)` and a `specs` entry
    so the panel can show it."
-  (:require [cvlab.vision :as cv]))
+  (:require [cvlab.errors :as errors]
+            [cvlab.vision :as cv]))
 
 (def specs
   "Op metadata for the panel: label, parameters (with slider ranges) and
@@ -108,8 +109,9 @@
         (if (nil? s)
           {:frame @cur :shapes shapes}
           (if (on? s)
-            (let [shapes (into shapes (annotate @cur s))
-                  out (step @cur s)]
+            (let [[shapes out] (errors/translate
+                               #(vector (into shapes (annotate @cur s)) (step @cur s))
+                               {:phase :step :step s})]
               (when-not (identical? out @cur) (drop!))
               (reset! cur out)
               (recur more shapes))

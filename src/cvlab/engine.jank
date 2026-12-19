@@ -1,5 +1,6 @@
 (ns cvlab.engine
   (:require [cvlab.cli :as cli]
+            [cvlab.errors :as errors]
             [cvlab.pipeline :as p]
             [cvlab.vision :as cv]))
 
@@ -75,7 +76,7 @@
                            nil))
               out (when frame
                     (try
-                      (let [o (normalise (process frame))]
+                      (let [o (errors/translate #(normalise (process frame)) {:phase :process})]
                         (when-not (identical? (:frame o) frame) (cv/release! frame))
                         o)
                       (catch cpp/jank.runtime.object_ref e
@@ -103,7 +104,9 @@
                       (assoc :worker worker :spec spec :error nil :drop? false)))
     (future
       (try
-        (when (identical? worker (:worker @state)) (produce-frames spec worker))
+        (errors/translate
+         #(when (identical? worker (:worker @state)) (produce-frames spec worker))
+         {:phase :worker})
         (catch cpp/jank.runtime.object_ref e
           (update-worker! worker #(assoc % :worker nil :drop? true :error (or (ex-message e) (pr-str e))))
           (notify!))

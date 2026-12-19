@@ -5,15 +5,14 @@
    a new handle. Release frames promptly rather than waiting for the finalizer.
    Sources are integer ids owned by C++. Close them with close!.
    Native errors become ex-info with :phase :cv."
+  (:require [cvlab.errors :as errors])
   (:include "cvlab/mat_handle.hpp"))
 
 (defn native
   "Call f, translating C++ exceptions (cv::Exception is a std::exception)
    to ex-info. ClojureNative values pass through unchanged."
   [f data]
-  (try (f)
-       (catch cpp/std.exception e
-         (throw (ex-info (str (cpp/.what e)) (assoc data :phase :cv))))))
+  (errors/translate f (assoc data :phase :cv)))
 
 (defn version [] (str (cpp/cvlab.version)))
 
