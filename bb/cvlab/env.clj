@@ -18,7 +18,7 @@
 
 (defn check! []
   (when (str/blank? (System/getenv "JQT_NIX_ENV"))
-    (throw (ex-info "Run inside 'devenv shell' (e.g. devenv shell -- bb dev)" {}))))
+    (throw (ex-info "Run inside 'nix develop' (e.g. nix develop -c bb dev qt)" {}))))
 
 (defn qt-src []
   (let [src (or (System/getenv "CLJN_QT_SRC") "../cljn-qt/src")]

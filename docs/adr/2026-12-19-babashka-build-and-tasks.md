@@ -31,7 +31,7 @@ already use bb.
 
 ```
 bb.edn                    ; :paths ["bb"], :min-bb-version, tasks delegate to namespaces
-bb/cvlab/env.clj          ; devenv check, pkg-config, flavours -> jank flags + module path
+bb/cvlab/env.clj          ; Nix shell check, pkg-config, flavours -> jank flags + module path
 bb/cvlab/native.clj       ; libcvlab.so, libcvlab_qt.so (staleness, clang++)
 bb/cvlab/imgui_deps.clj   ; fetch + build ImGui into target/deps (pinned)
 bb/cvlab/jank.clj         ; build (AOT), run, dev (JIT run-main)
@@ -42,9 +42,15 @@ bb/cvlab/fixtures.clj     ; fetch test photo
 bb/targets.edn            ; every buildable target: ns, flavour, test success line
 ```
 
-`bb` must be on PATH inside `devenv shell`: add `pkgs.babashka` to
-`devenv.nix`. Change the devenv `scripts.dev`/`scripts.test` to
-`bb dev "$@"` and `bb test "$@"`.
+### Environment: plain Nix flake (supersedes the original devenv setup)
+
+Use a single `pkgs.mkShell` for `x86_64-linux`. Pin ClojureNative with
+submodules in `flake.nix`, follow `jank/nixpkgs` for all packages, and
+commit `flake.lock`. This keeps the compiler, native libraries and Mesa on
+one glibc without maintaining a second nixpkgs pin. The flake provides bb
+and the environment; bb owns all tasks. We use no devenv services or task
+features that justify a separate CLI. Run `nix develop -c bb test` or
+enter `nix develop` and run `bb test` directly.
 
 ### Targets (`bb/targets.edn`)
 
@@ -100,7 +106,7 @@ Environment overrides: `JANK` (default `jank`), `CLJN_QT_SRC` (default
 (default 2).
 
 The guard stays: fail with today's message unless `JQT_NIX_ENV` is set. It
-is set in devenv.
+is set by `flake.nix`.
 
 ### Native libraries (`bb/cvlab/native.clj`)
 
@@ -153,8 +159,8 @@ don't depend on lein. Instead:
 5. Write `target/deps/imgui/stamp.edn`
    `{:imgui <sha> :compiler … :flags …}`. Rebuild when it differs.
 
-devenv additions: `pkgs.glfw`, `pkgs.libGL`, `pkgs.babashka`, `pkgs.git`.
-Verify that pkg-config names `glfw3` and `gl` resolve inside `devenv shell`.
+Shell packages: `pkgs.glfw`, `pkgs.libGL`, `pkgs.babashka`, `pkgs.git`.
+Verify that pkg-config names `glfw3` and `gl` resolve inside `nix develop`.
 
 Step 4 is done when `bb build:example e01` builds and runs
 `../jank-imgui/examples/e01_hello.jank`. Implement that as a target with
@@ -253,21 +259,20 @@ overlay:check  overlay:test  overlay:status  overlay:branch
 
 When `bb test` reproduces today's results (step 0), delete `build.sh`, `run`,
 `dev`, `run-tests`, `run-bench`, `scripts/env.sh` and
-`scripts/fetch-fixtures.sh`. Update the README "Running" section and the
-devenv scripts in the same commit.
+`scripts/fetch-fixtures.sh`. Update the README "Running" section in the same commit.
 
 ## Consequences
 
 - One entry point (`bb`) and a data file for targets. Adding a test means one
   line in `targets.edn`.
-- Contributors need bb, which devenv provides.
+- Contributors need bb, which `nix develop` provides.
 - The ImGui build doesn't need lein, cmake or the lein-jank middleware. We
   replicate what the commons `jank-build.bb` files compute: include dirs,
   link dirs and libraries.
 
 ## Validation
 
-- Step 0: `devenv shell -- bb test` passes the same six tests as
+- Step 0: `nix develop -c bb test` passes the same six tests as
   `./run-tests` did, and the timing is about the same (record both in
   Implementation notes). `bb run main` and `bb dev` behave like the old
   scripts, and `bb bench 100` prints the table.

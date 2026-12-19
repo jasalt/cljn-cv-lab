@@ -214,7 +214,7 @@ GLFW; there's no offscreen GL in CI.
 ## Validation
 
 - `bb test imgui` is green.
-- Manual: `devenv shell -- bb dev imgui`, then
+- Manual: `nix develop -c bb dev imgui`, then
   `(swap! cvlab.pipeline/pipeline conj {:op :threshold :t 90})` over nREPL
   updates the panel and frame. `(cvlab.imgui.main/ui! cvlab.engine/snapshot!)`
   saves a PNG.

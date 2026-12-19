@@ -39,31 +39,33 @@ and videoio stay inside `libcvlab.so`, so the JIT parses little OpenCV
 
 ## Running
 
-Check out [cljn-qt](https://github.com/jasalt/cljn-qt) at `../cljn-qt` or
-set `CLJN_QT_SRC` to its `src` directory. `devenv shell` fetches ClojureNative
-from the upstream Git revision pinned in `devenv.yaml` and `devenv.lock`,
-including its submodules. No local compiler checkout is required.
-ClojureNative, Qt 6.11 and OpenCV 4.13 use the same nixpkgs revision.
+On x86-64 Linux, use Nix with `nix-command` and `flakes` enabled. For the Qt
+app and tests, check out [cljn-qt](https://github.com/jasalt/cljn-qt) at
+`../cljn-qt` or set `CLJN_QT_SRC` to its `src` directory.
+
+`nix develop` provides Babashka and the compiler pinned in `flake.nix` and
+`flake.lock`, including its submodules. No compiler checkout is required.
+The shell follows ClojureNative's nixpkgs revision for Qt, OpenCV and Mesa.
+Run `bb` tasks inside the shell, or use `nix develop -c` for one command:
+
+```sh
+nix develop -c bb dev qt             # JIT + nREPL (.nrepl-port), test pattern
+nix develop -c bb dev qt --camera 0  # or --file clip.avi (loops)
+nix develop -c bb run qt.main        # AOT binary target/qt.main (no nREPL)
+nix develop -c bb test               # all tests (or bb test core / bb test qt)
+nix develop -c bb check:boundary     # toolkit isolation; runs first in bb test
+nix develop -c bb test:bb            # build tooling tests
+nix develop -c bb bench 100          # AOT benchmark
+```
 
 To work on the compiler locally, use a checkout with initialized submodules:
 
 ```sh
-devenv --override-input jank 'git+file:../clojurenative?submodules=1' shell
+nix develop --override-input jank 'git+file:../clojurenative?submodules=1' --no-write-lock-file
 ```
 
-The override can rewrite `devenv.lock`. After leaving the local shell, run
-`devenv update jank` to restore the upstream pin before committing. Run
-`bb clean` when switching compilers to avoid reusing old AOT binaries.
-
-```sh
-devenv shell -- bb dev qt              # JIT + nREPL (.nrepl-port), test pattern
-devenv shell -- bb dev qt --camera 0   # or --file clip.avi (loops)
-devenv shell -- bb run qt.main         # AOT binary target/qt.main (no nREPL)
-devenv shell -- bb test                # all tests (or bb test core / bb test qt)
-bb check:boundary                      # toolkit isolation; runs first in bb test
-devenv shell -- bb test:bb             # build tooling tests
-devenv shell -- bb bench 100           # AOT benchmark
-```
+This leaves `flake.lock` unchanged. Run `bb clean` when switching compilers
+to avoid reusing old AOT binaries.
 
 ### ImGui dependency smoke test
 
@@ -72,9 +74,9 @@ next to this repository (tested at `424e641`), or set `JANK_IMGUI_SRC` to its
 `src` directory. No cljn-qt checkout is needed for the example.
 
 ```sh
-devenv shell -- bb imgui:deps          # build pinned Dear ImGui + GLFW/OpenGL2 backends
-devenv shell -- bb build:example e01   # AOT compile upstream's e01_hello.jank
-devenv shell -- bb run e01             # launch the example, building if stale
+nix develop -c bb imgui:deps         # build pinned Dear ImGui + GLFW/OpenGL2 backends
+nix develop -c bb build:example e01  # AOT compile upstream's e01_hello.jank
+nix develop -c bb run e01            # launch the example, building if stale
 ```
 
 The first build fetches Dear ImGui from GitHub unless the pinned commit is

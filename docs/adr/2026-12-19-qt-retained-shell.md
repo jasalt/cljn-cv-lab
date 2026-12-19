@@ -85,7 +85,7 @@ The success lines stay the same.
 ## Validation
 
 - `bb test qt` is green with all moved tests.
-- Manual: `devenv shell -- bb dev qt`. Then over nREPL,
+- Manual: `nix develop -c bb dev qt`. Then over nREPL,
   `(swap! cvlab.pipeline/pipeline conj {:op :threshold :t 90})` updates the
   frame and the panel.
 - `bb check:boundary` passes.

@@ -36,7 +36,7 @@ with the validation output in the close reason.
    `cvlab.qt.*`. Add the core tests and `bb test core` (no cljn-qt on the
    module path).
 3. **Boundary check.** Add `bb check:boundary` and make `bb test` run it.
-4. **ImGui deps.** Add the devenv packages, `bb imgui:deps` and the imgui
+4. **ImGui deps.** Add the Nix shell packages, `bb imgui:deps` and the imgui
    build flags. Prove it with jank-imgui's `e01_hello` built through `bb`.
 5. **Overlay.** Add `ext/jank-imgui/` with `upstream.edn`, the staged units,
    `bb overlay:check` and `bb overlay:test`.

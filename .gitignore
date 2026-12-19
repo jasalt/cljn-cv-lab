@@ -10,9 +10,10 @@
 target/
 /imgui.ini
 .nrepl-port
+.direnv/
+# Local files left by the former devenv setup
 .devenv/
 .devenv.flake.nix
-.direnv/
 devenv.local.nix
 nohup.out
 snapshots/
