@@ -1,0 +1,27 @@
+;; `defmethod` expands to the private `clojure.core/defmethod*`. Macro
+;; expansions may use private vars, but the analyzer only treats a form as a
+;; macro expansion when the original form has a source file in its metadata.
+(ns repro
+  (:require [jank.nrepl.server.core :as nrepl]))
+
+(defmulti area :shape)
+
+;; In a loaded file: works.
+(defmethod area :square [{:keys [side]}] (* side side))
+
+(defn- try-eval [label form]
+  (try (binding [*ns* (the-ns 'repro)] (eval form))
+       (println label "ok")
+       (catch :default _ (println label "FAILS: clojure.core/defmethod* is private"))))
+
+(defn -main [& args]
+  (println "loaded file:" (area {:shape :square :side 3}))
+  (if (= (first args) "nrepl")
+    (nrepl/-main)
+    (do
+      ;; A form read while *file* is set has source metadata: works.
+      (try-eval "eval of read-string:" (read-string "(defmethod area :rect [{:keys [w h]}] (* w h))"))
+      ;; A quoted form: fails.
+      (try-eval "eval of quoted form:" '(defmethod area :tri [{:keys [b h]}] (/ (* b h) 2)))
+      ;; A constructed form has none: fails.
+      (try-eval "eval of constructed form:" (list 'defmethod 'area :circle '[{:keys [r]}] '(* 3 r r))))))

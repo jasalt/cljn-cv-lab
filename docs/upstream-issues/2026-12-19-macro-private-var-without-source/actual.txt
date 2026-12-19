@@ -1,0 +1,17 @@
+=== jank run-main repro
+loaded file: 9
+eval of read-string: ok
+eval of quoted form: FAILS: clojure.core/defmethod* is private
+eval of constructed form: FAILS: clojure.core/defmethod* is private
+exit status: 0
+=== nREPL
+--- (defmethod area :tri [{:keys [b h]}] (/ (* b h) 2))
+err: error: The var `clojure.core/defmethod*` is private and can only be accessed from namespace `clojure.core`.
+--- (defmethod area :tri [{:keys [b h]}] (/ (* b h) 2)) src/repro.jank
+value: #object [multi_function 0x7fdcc2e64e80]
+--- (area {:shape :tri :b 4 :h 3})
+value: 6
+--- (defmacro splice [& body] `(do ~@body))
+err: error: The var `clojure.core/concat*` is private and can only be accessed from namespace `clojure.core`.
+--- (defmacro splice [& body] `(do ~@body)) src/repro.jank
+value: #'repro/splice
