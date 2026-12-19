@@ -31,6 +31,7 @@ address of the first pixel (valid only during the call); `row-stride` is the
 row length in pixels, so a sub-image or padded buffer works. The id goes to
 `imgui.draw/image` (or `ImGui::Image`).
 
+Uploads reuse texture storage when the dimensions and internal format match.
 The C++ side also keeps a pointer-taking `update_texture`, for native code that
 already has a `void*`.
 

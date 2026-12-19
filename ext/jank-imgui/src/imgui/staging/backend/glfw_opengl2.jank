@@ -40,19 +40,30 @@ inline unsigned make_texture()
 inline int update_texture(unsigned id, void const* pixels, int w, int h, int format, int stride)
 {
     GLenum fmt = GL_RGBA;
-    GLint internal = GL_RGBA;
+    GLint internal = GL_RGBA8;
     switch (format) {
-        case rgb: fmt = GL_RGB; internal = GL_RGB; break;
-        case bgr: fmt = GL_BGR; internal = GL_RGB; break;
+        case rgb: fmt = GL_RGB; internal = GL_RGB8; break;
+        case bgr: fmt = GL_BGR; internal = GL_RGB8; break;
         case bgra: fmt = GL_BGRA; break;
-        case gray: fmt = GL_LUMINANCE; internal = GL_LUMINANCE; break;
+        case gray: fmt = GL_LUMINANCE; internal = GL_LUMINANCE8; break;
         default: break;
     }
     glBindTexture(GL_TEXTURE_2D, id);
+    GLint width = 0, height = 0, storage = 0;
+    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &width);
+    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &height);
+    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_INTERNAL_FORMAT, &storage);
+    GLint alignment = 0, row_length = 0;
+    glGetIntegerv(GL_UNPACK_ALIGNMENT, &alignment);
+    glGetIntegerv(GL_UNPACK_ROW_LENGTH, &row_length);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     glPixelStorei(GL_UNPACK_ROW_LENGTH, stride == w ? 0 : stride);
-    glTexImage2D(GL_TEXTURE_2D, 0, internal, w, h, 0, fmt, GL_UNSIGNED_BYTE, pixels);
-    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+    if(pixels && w > 0 && h > 0 && w == width && h == height && internal == storage)
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, fmt, GL_UNSIGNED_BYTE, pixels);
+    else
+        glTexImage2D(GL_TEXTURE_2D, 0, internal, w, h, 0, fmt, GL_UNSIGNED_BYTE, pixels);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, row_length);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, alignment);
     return (int)glGetError();
 }
 
