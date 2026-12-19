@@ -78,6 +78,8 @@ nix develop -c bb overlay:test       # jank-imgui overlay checks and tests
 nix develop -c bb bench 100          # AOT benchmark
 ```
 
+If startup on KDE Plasma fails with `union.general: Requested style "breeze" from plugin "css" but the plugin could not be found!`, try run with built-in QT style `nix develop -c env QT_STYLE_OVERRIDE=Fusion bb run qt.main`.
+
 Set `CVLAB_JOBS=2` (or another positive integer) to build test targets in
 parallel. The default is one compiler job to limit memory use; tests run
 sequentially regardless of the build limit.
