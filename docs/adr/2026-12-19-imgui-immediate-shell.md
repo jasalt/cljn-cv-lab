@@ -1,7 +1,7 @@
 # ADR: ImGui immediate-mode shell (`cvlab.imgui.*`)
 
 - Date: 2026-12-19
-- Status: Accepted, not implemented
+- Status: Accepted, implemented
 - Parent: [gui-shells-and-shared-core](2026-12-19-gui-shells-and-shared-core.md)
 - Depends on: engine, view-model, [jank-imgui-local-overlay](2026-12-19-jank-imgui-local-overlay.md),
   [babashka-build-and-tasks](2026-12-19-babashka-build-and-tasks.md) (imgui flavour)
@@ -222,4 +222,39 @@ GLFW; there's no offscreen GL in CI.
 
 ## Implementation notes
 
-(Fill in while implementing.)
+Implemented in `src/cvlab/imgui/{main,panel,canvas,texture,probe,dev_main}.jank`
+with headless tests in `test/cvlab/imgui/` (targets `imgui.panel-test`,
+`imgui.canvas-test`, `imgui.window-test`, success lines "imgui panel and
+pipeline atom stay in sync", "imgui canvas draws scenes on the draw list",
+"imgui root pulls frames from the engine"). `bb test imgui` and the whole
+suite pass. Checked under Xvfb: the window shows the frame, panel and status,
+an `xdotool` click on a checkbox changes the frame, the Snapshot button writes
+a PNG, and over nREPL a `swap!` of the pipeline and `main/ui!` both work.
+
+Deviations found by compiling and running:
+
+- **`probe!` lives in `cvlab.imgui.probe`**, not in the panel. Tests rebind it
+  with `intern`, and both `panel` and `main` call it. The panel probes use the
+  view model's ids (`step-<key>-on`, `step-<key>-<param>`, `add-op`, `add`),
+  the same as the Qt object names.
+- **Texture glue needs no native code of its own.** `texture.jank` passes the
+  Mat's data address and stride to the staged `bx/update-texture!`. The only C++
+  is two inline accessors (`pixels`, `stride`) in the module. `id-for` returns
+  the texture id only for the Mat that was uploaded, so the canvas never draws a
+  stale frame. `sync!` is replaced by a fake in the window test.
+- **Canvas scenes invalid -> background only.** The error message is kept in
+  `canvas/last-error` for the REPL.
+- **`open!`, not `run!`**: `run!` clashes with a core var when referred.
+- **New overlay unit `:item-width`** (`set-next-item-width`), needed for slider
+  and combo widths. The harness gained `bare-frame` and `texture-commands`.
+- **Regexes have no `(?i)`; promises have no timeout `deref`.** The window test
+  uses `realized?`.
+- **JIT mode (`bb dev imgui`) needs `GALLIUM_DRIVER=softpipe`.** Mesa's llvmpipe
+  loads its own LLVM into the jank process and crashes (even upstream's `e01`
+  crashes under `run-main`). AOT binaries are unaffected. `bb dev` sets it.
+- **Stale AOT cache after rebuilding a native library**: cached objects bind to
+  symbols in `libcvlab*.so`, so `bb/cvlab/jank.clj` now drops a target's cache
+  when a native library is newer (this showed up as an unresolved
+  `cvlab::qt::mat_view` in the Qt canvas test).
+- The frame texture is released by destroying the GL context at exit;
+  `texture/forget!` only drops the references.

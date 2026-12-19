@@ -1,0 +1,97 @@
+(ns cvlab.imgui.main
+  "The ImGui shell: one function, `root`, called every frame on the main
+   thread. It pulls what changed from the engine and draws everything from the
+   current state. Compare with cvlab.qt.main, which builds widgets once and
+   then reacts to signals.
+
+   Threads: only the main thread may touch ImGui or OpenGL. Workers and the
+   REPL change atoms and call `engine/set-notify!`'s wake-up, and the next
+   frame shows the result. For UI-thread-only actions from the REPL use `ui!`."
+  (:require [cvlab.cli :as cli]
+            [cvlab.engine :as engine]
+            [cvlab.imgui.canvas :as canvas]
+            [cvlab.imgui.panel :as panel]
+            [cvlab.imgui.probe :refer [probe!]]
+            [cvlab.imgui.texture :as texture]
+            [cvlab.layout :as layout]
+            [cvlab.view-model :as vm]
+            [imgui.backend.glfw-opengl2 :as backend]
+            [imgui.staging.backend.glfw-opengl2 :as bx]
+            [imgui.staging.ui :as uix]
+            [imgui.ui :as ui]))
+
+(defonce ^:private ui-queue (atom []))
+
+(defonce ^:private files (atom []))
+
+(defn ui!
+  "Run `f` on the UI thread at the start of the next frame. Returns a promise
+   of its result (or of the exception it threw)."
+  [f]
+  (let [result (promise)]
+    (swap! ui-queue conj [f result])
+    (bx/wake!)
+    result))
+
+(defn drain-ui-queue! []
+  (doseq [[f result] (first (swap-vals! ui-queue (constantly [])))]
+    (deliver result (try (f) (catch cpp/jank.runtime.object_ref e e)))))
+
+(defn- top-bar [state]
+  (ui/text (:source layout/text))
+  (ui/same-line)
+  (uix/set-next-item-width 200)
+  (uix/combo {:label "##source" :items (vm/source-items @files) :value (:spec state)
+              :on-change engine/start!})
+  (probe! "source" {:value (:spec state)})
+  (ui/same-line)
+  (ui/button {:label (:snapshot layout/text) :on-click #(engine/snapshot!)})
+  (probe! "snapshot" {}))
+
+(defn root
+  "One frame. Called with the ImGui frame open."
+  []
+  (drain-ui-queue!)
+  ;; Pull, don't get pushed: take the newest frame if there is one and put it
+  ;; on the GPU. Everything else is read from the atoms below.
+  (when (engine/take-latest!)
+    (texture/sync! (:frame @engine/current)))
+  (let [state @engine/state
+        current @engine/current
+        [w h] (ui/display-size)
+        side-w (:width layout/side)
+        left-w (- w side-w 24)]
+    (ui/with-window {:name "cljn-cv-lab" :pos [0 0] :size [w h]
+                     :window-flags #{:no-decoration :no-saved-settings :no-move}}
+      (ui/with-child {:name "left" :size [left-w 0]}
+        (top-bar state)
+        (let [[aw ah] (ui/content-region-avail)
+              ch (max (:height layout/canvas) (- ah 24))]
+          (canvas/draw! (vm/frame-scene state current (max (:width layout/canvas) aw) ch)
+                        (max (:width layout/canvas) aw) ch))
+        (let [text (vm/status-text state current)]
+          (ui/text text)
+          (probe! "status" {:text text})))
+      (ui/same-line)
+      (ui/with-child {:name "side" :size [side-w 0]}
+        (panel/draw!)))))
+
+(defn open!
+  "Open the window for `spec` and block until it is closed."
+  [spec]
+  (when (= :file (:kind spec)) (reset! files [spec]))
+  (engine/set-notify! bx/wake!)
+  (engine/start! spec)
+  (try
+    ;; `#'root`: redefining root, panel/draw! or canvas/draw! applies next frame.
+    (backend/run {:name (:title layout/window)
+                  :width (:width layout/window) :height (:height layout/window)
+                  :idle-frame-rate 10}
+                 #'root)
+    (finally
+      ;; The window and GL context are gone; the texture went with them.
+      (texture/forget!)
+      (engine/shutdown!))))
+
+(defn -main [& args]
+  (open! (cli/parse-args args)))

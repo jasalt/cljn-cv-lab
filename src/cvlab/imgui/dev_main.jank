@@ -1,0 +1,11 @@
+(ns cvlab.imgui.dev-main
+  "bb dev imgui: cvlab.imgui.main in JIT mode with an nREPL server
+   (port in .nrepl-port). REPL code runs on another thread: change atoms
+   freely, but go through cvlab.imgui.main/ui! for anything that touches
+   ImGui or OpenGL."
+  (:require [cvlab.imgui.main :as main]
+            [jank.nrepl.server.core :as nrepl]))
+
+(defn -main [& args]
+  (nrepl/background-main)
+  (apply main/-main args))

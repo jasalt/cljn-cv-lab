@@ -1,0 +1,51 @@
+(ns cvlab.imgui.panel
+  "Side panel, drawn from scratch every frame from the `cvlab.pipeline/pipeline`
+   atom. There are no widgets to create or synchronise: a control shows the
+   value it is given and reports a change through :on-change, so a `swap!` at
+   the REPL appears on the next frame without any wiring.
+
+   The Qt panel describes the same rows as data for `cljn-qt.ui/mount!`."
+  (:require [cvlab.imgui.probe :refer [probe!]]
+            [cvlab.layout :as layout]
+            [cvlab.pipeline :as p]
+            [cvlab.view-model :as vm]
+            [imgui.staging.ui :as uix]
+            [imgui.ui :as ui]))
+
+(defonce add-op
+  ;; The op chosen in the add combo: the shell's only UI-held state.
+  (atom (:value (first vm/add-items))))
+
+(defn- param-row [k on? {pk :key :keys [label min max id value]}]
+  (ui/text label)
+  (ui/same-line)
+  (uix/set-next-item-width -40)
+  (uix/slider-int {:label (str "##" id) :value value :min min :max max :format ""
+                   :on-change #(p/update-step! k assoc pk %)})
+  (probe! id {:value value :enabled on?})
+  (ui/same-line)
+  (ui/text (str value)))
+
+(defn- step-row [{k :key :keys [label on? params]}]
+  (uix/with-id (str k)
+    (uix/checkbox {:label label :checked? on? :on-change #(p/update-step! k assoc :on? %)})
+    (probe! (str "step-" k "-on") {:checked on?})
+    (ui/same-line)
+    (ui/button {:label (:remove layout/text) :on-click #(p/remove-step! k)})
+    (probe! (str "step-" k "-remove") {})
+    (uix/with-disabled (not on?)
+      (doseq [param params]
+        (param-row k on? param)))))
+
+(defn draw!
+  "The pipeline editor: one row per step, then the add control."
+  []
+  (ui/text (:pipeline layout/text))
+  (doseq [row (vm/panel-model @p/pipeline)]
+    (step-row row))
+  (ui/separator)
+  (uix/combo {:label "##add-op" :items vm/add-items :value @add-op :on-change #(reset! add-op %)})
+  (probe! "add-op" {:value @add-op})
+  (ui/same-line)
+  (ui/button {:label (:add layout/text) :on-click #(p/add-step! @add-op)})
+  (probe! "add" {}))

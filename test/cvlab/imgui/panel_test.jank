@@ -1,0 +1,103 @@
+(ns cvlab.imgui.panel-test
+  "The ImGui side panel is a function of the pipeline atom: clicks and drags
+   call back into the atom, and atom changes show on the next frame. Headless:
+   a bare ImGui context, simulated mouse input, no GLFW or OpenGL."
+  (:require [cvlab.imgui.panel :as panel]
+            [cvlab.pipeline :as p]
+            [imgui-overlay.harness :as h]))
+
+(defonce failures (atom []))
+(defn- check [label ok] (when-not ok (swap! failures conj label)) ok)
+
+(def default-steps
+  [{:id 3 :op :faces :on? false}
+   {:id 0 :op :gray}
+   {:id 1 :op :blur :k 5}
+   {:id 2 :op :canny :lo 50 :hi 150}])
+
+(defonce probes (atom {}))
+
+(defn- record! [id info]
+  (swap! probes update id (fn [seen] (-> (or seen {:n 0}) (assoc :centre (h/item-center) :info info) (update :n inc)))))
+
+(defn- draw! [] (panel/draw!))
+
+(defn- layout!
+  "Two frames so every widget has a position; returns the probes."
+  []
+  (reset! probes {})
+  (h/frame draw!)
+  (reset! probes {})
+  (h/frame draw!)
+  @probes)
+
+(defn- click-at! [id & [dx]]
+  (let [[x y] (:centre (get (layout!) id))]
+    (h/click! [(+ x (or dx 0)) y] draw!)))
+
+(defn- steps [] @p/pipeline)
+(defn- step [k] (first (filter #(= k (:id %)) (steps))))
+
+(defn -main [& _]
+  (h/init! 1080 640)
+  (intern 'cvlab.imgui.probe 'probe! record!)
+  (try
+    (reset! p/pipeline default-steps)
+    (let [seen (layout!)]
+      (check "a checkbox, remove button and slider per step"
+             (and (contains? seen "step-3-on") (contains? seen "step-0-remove") (contains? seen "step-1-k")
+                  (contains? seen "step-2-lo") (contains? seen "step-2-hi") (contains? seen "step-3-min-neighbors")))
+      (check "every probed id is unique and drawn once" (every? #(= 1 (:n %)) (vals seen)))
+      (check "add controls" (and (contains? seen "add") (contains? seen "add-op")))
+      (check "disabled step reports disabled sliders"
+             (and (false? (get-in seen ["step-3-min-neighbors" :info :enabled]))
+                  (true? (get-in seen ["step-1-k" :info :enabled])))))
+
+    ;; clicking a checkbox toggles :on?
+    (click-at! "step-3-on")
+    (check "checkbox enables a step" (true? (:on? (step 3))))
+    (click-at! "step-1-on")
+    (check "checkbox disables a step" (false? (:on? (step 1))))
+
+    ;; dragging a slider changes the value
+    (let [before (:k (step 1))]
+      (reset! p/pipeline default-steps)
+      (let [{:keys [centre]} (get (layout!) "step-1-k")
+            [x y] centre]
+        (h/click! [(+ x 150) y] draw!)
+        (check "slider drag raises the value" (> (:k (step 1)) before))
+        (check "slider stays in range" (<= 1 (:k (step 1)) 31))
+        (check "other params untouched" (= 150 (:hi (step 2))))))
+
+    ;; a disabled slider ignores input
+    (reset! p/pipeline default-steps)
+    (let [[x y] (:centre (get (layout!) "step-3-min-neighbors"))]
+      (h/click! [(+ x 150) y] draw!)
+      (check "disabled slider does not change" (nil? (:min-neighbors (step 3)))))
+
+    ;; remove
+    (reset! p/pipeline default-steps)
+    (click-at! "step-0-remove")
+    (check "x removes its step" (= [3 1 2] (mapv :id (steps))))
+
+    ;; add
+    (reset! p/pipeline default-steps)
+    (reset! panel/add-op :threshold)
+    (click-at! "add")
+    (check "add appends the chosen op" (= :threshold (:op (last (steps)))))
+    (check "add keeps the others" (= [3 0 1 2] (mapv :id (take 4 (steps)))))
+
+    ;; changes made elsewhere show up on the next frame
+    (reset! p/pipeline default-steps)
+    (layout!)
+    (swap! p/pipeline #(assoc-in % [2 :k] 9))
+    (check "a swap! shows on the next frame" (= 9 (get-in (layout!) ["step-1-k" :info :value])))
+    (swap! p/pipeline conj {:id 77 :op :threshold :t 100})
+    (check "a new step gets controls" (= 100 (get-in (layout!) ["step-77-t" :info :value])))
+    (finally
+      (reset! p/pipeline default-steps)
+      (intern 'cvlab.imgui.probe 'probe! (fn [_ _] nil))
+      (h/shutdown!)))
+  (if (empty? @failures)
+    (println "imgui panel and pipeline atom stay in sync")
+    (throw (ex-info "imgui panel test failed" {:failures @failures}))))

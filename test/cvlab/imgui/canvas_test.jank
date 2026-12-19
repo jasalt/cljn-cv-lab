@@ -1,0 +1,70 @@
+(ns cvlab.imgui.canvas-test
+  "The ImGui canvas turns a scene into draw-list commands. Headless: a fake
+   texture id stands in for the GL texture."
+  (:require [cvlab.imgui.canvas :as canvas]
+            [cvlab.imgui.texture :as texture]
+            [cvlab.view-model :as vm]
+            [cvlab.vision :as cv]
+            [imgui-overlay.harness :as h]))
+
+(defonce failures (atom []))
+(defn- check [label ok] (when-not ok (swap! failures conj label)) ok)
+
+(def fake-texture 4242)
+
+(defn- draw [cmds]
+  (h/frame #(canvas/draw! cmds 400 300))
+  [(h/vertices) (h/texture-commands fake-texture)])
+
+(defn -main [& _]
+  (h/init! 1080 640)
+  (let [base (cv/live-count)
+        frame (cv/blank 64 48 10 200 30)]
+    (try
+      (let [[empty-v _] (draw [[:background "#101010"]])]
+        (check "background alone draws a rectangle" (pos? empty-v))
+
+        ;; not the uploaded frame: no image command
+        (reset! texture/state {:id nil :mat nil})
+        (let [[_ n] (draw [[:background "#101010"] [:image frame]])]
+          (check "an image that was not uploaded draws nothing" (zero? n)))
+
+        ;; uploaded frame: one command using the texture
+        (reset! texture/state {:id fake-texture :mat frame})
+        (let [[v n] (draw [[:background "#101010"] [:image frame]])]
+          (check "the uploaded frame draws with its texture" (= 1 n))
+          (check "the image adds vertices" (> v empty-v)))
+        (let [other (cv/blank 8 8 0 0 0)
+              [_ n] (draw [[:background "#101010"] [:image other]])]
+          (cv/release! other)
+          (check "another frame is not drawn with the old texture" (zero? n)))
+
+        ;; shapes
+        (let [[v _] (draw [[:background "#101010"]
+                           [:polyline "#ffcc00" 2 [[10 10] [100 10] [100 80] [10 80] [10 10]]]])]
+          (check "a polyline adds vertices" (> v empty-v)))
+        (let [[v _] (draw [[:background "#101010"] [:text "#fff" 14 [20 40] "face"]])]
+          (check "text adds vertices" (> v empty-v)))
+
+        ;; scenes from the view model
+        (let [engine-state {:error nil}
+              current {:frame frame :shapes [{:kind :rect :x 5 :y 5 :width 20 :height 10 :label "face"}]}
+              [v n] (draw (vm/frame-scene engine-state current 400 300))]
+          (check "the frame scene draws the image, outline and label" (and (= 1 n) (> v empty-v))))
+        (let [[v _] (draw (vm/frame-scene {:error "no camera"} nil 400 300))]
+          (check "no frame: the placeholder text is drawn" (> v empty-v)))
+
+        ;; invalid scenes draw only the background
+        (reset! canvas/last-error nil)
+        (let [[v n] (draw [[:background "#101010"] [:text "red" 14 [0 0] "x"] [:image frame]])]
+          (check "an invalid scene draws no image" (zero? n))
+          (check "an invalid scene draws no text, only the default background" (= empty-v v))
+          (check "the error is kept for the REPL" (re-find #"invalid color" (str @canvas/last-error)))))
+      (finally
+        (reset! texture/state {:id nil :mat nil})
+        (h/shutdown!)
+        (cv/release! frame)))
+    (check "no leaked frames" (<= (cv/live-count) base)))
+  (if (empty? @failures)
+    (println "imgui canvas draws scenes on the draw list")
+    (throw (ex-info "imgui canvas test failed" {:failures @failures}))))

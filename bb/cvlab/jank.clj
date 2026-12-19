@@ -61,6 +61,13 @@
       (apply p/exec {:extra-env (runtime-env (:flavour (target! id)))} bin args))))
 
 (defn dev! [[shell & args]]
-  (when-not (= shell "qt") (throw (ex-info "Usage: bb dev qt [args]" {})))
-  (native/build! :qt)
-  (apply p/exec {:extra-env (runtime-env :qt)} (concat (env/command {:flavour :qt}) ["run-main" "cvlab.qt.dev-main"] args)))
+  (let [shells {"qt" {:flavour :qt :ns "cvlab.qt.dev-main"}
+                "imgui" {:flavour :imgui :ns "cvlab.imgui.dev-main"}}
+        {:keys [flavour ns]} (or (shells shell) (throw (ex-info "Usage: bb dev qt|imgui [args]" {})))]
+    (native/build! flavour)
+    (when (= :imgui flavour) (imgui/build!))
+    ;; The JIT process holds jank's LLVM; Mesa's llvmpipe would load a second,
+    ;; different one and crash. softpipe needs no LLVM. AOT binaries are fine.
+    (apply p/exec {:extra-env (cond-> (runtime-env flavour)
+                                (= :imgui flavour) (assoc "GALLIUM_DRIVER" "softpipe"))}
+           (concat (env/command {:flavour flavour}) ["run-main" ns] args))))

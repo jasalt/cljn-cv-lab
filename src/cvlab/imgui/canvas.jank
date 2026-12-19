@@ -1,0 +1,48 @@
+(ns cvlab.imgui.canvas
+  "Draws a scene (see cvlab.scene) on the current window's draw list.
+
+   In immediate mode the canvas is a function called every frame: it reserves
+   a rectangle, then issues draw commands for it. Nothing is retained between
+   frames, so there is no repaint request and no widget state."
+  (:require [cvlab.layout :as layout]
+            [cvlab.imgui.texture :as texture]
+            [cvlab.scene :as scene]
+            [imgui.draw :as draw]
+            [imgui.ui :as ui]))
+
+(defonce last-error
+  ;; The message of the last invalid scene, or nil. Looked at from the REPL.
+  (atom nil))
+
+(def ^:private baseline-ratio
+  "ImGui draws text from the top left, scene text sits on its baseline."
+  0.8)
+
+(defn- command! [[ox oy] [op a b c d :as cmd] w h]
+  (let [at (fn [[x y]] [(+ ox x) (+ oy y)])]
+    (case op
+      :image (when-let [id (texture/id-for a)]
+               (let [{:keys [x y width height]} (scene/image-rect cmd w h)]
+                 (draw/image id (at [x y]) (at [(+ x width) (+ y height)]))))
+      :polyline (draw/polyline (mapv at c) a {:thickness b})
+      :text (let [[x y] c]
+              (draw/text (at [x (- y (* baseline-ratio b))]) a d {:size b}))
+      nil)))
+
+(defn draw!
+  "Reserve a `w` x `h` area at the cursor and draw `cmds` in it. A malformed
+   scene draws only the canvas background."
+  [cmds w h]
+  (let [[ox oy] (ui/cursor-screen-pos)
+        origin [ox oy]
+        valid (try (scene/validate cmds)
+                   (catch cpp/jank.runtime.object_ref e
+                     (reset! last-error (or (ex-message e) "invalid scene"))
+                     nil))
+        background (or (last (keep (fn [[op c]] (when (= :background op) c)) valid))
+                       (:canvas-bg layout/colors))]
+    (ui/dummy [w h])
+    (draw/with-clip-rect origin [(+ ox w) (+ oy h)]
+      (draw/rect-filled origin [(+ ox w) (+ oy h)] background)
+      (doseq [cmd valid]
+        (command! origin cmd w h)))))

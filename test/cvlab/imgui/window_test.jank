@@ -1,0 +1,87 @@
+(ns cvlab.imgui.window-test
+  "The ImGui root function pulls frames from the engine, draws them, and runs
+   UI-thread work queued with ui!. Headless: a bare ImGui context, with the
+   GL upload replaced by a fake that records the frame and names a fake texture."
+  (:require [cvlab.engine :as engine]
+            [cvlab.imgui.main :as main]
+            [cvlab.imgui.texture :as texture]
+            [cvlab.vision :as cv]
+            [imgui-overlay.harness :as h]))
+
+(defonce failures (atom []))
+(defn- check [label ok] (when-not ok (swap! failures conj label)) ok)
+
+(def fake-texture 4242)
+(defonce uploads (atom 0))
+(defonce probes (atom {}))
+
+(defn- frame! [] (h/bare-frame main/root))
+
+(defn- until! [label ready?]
+  (loop [left 500]
+    (frame!)
+    (when-not (ready?)
+      (check label (pos? left))
+      (when (pos? left)
+        (cv/sleep-ms 10)
+        (recur (dec left))))))
+
+(defn -main [& _]
+  (h/init! 1080 640)
+  (let [base (cv/live-count)]
+    (intern 'cvlab.imgui.texture 'sync!
+            (fn [mat] (when (and mat (not (identical? mat (:mat @texture/state))))
+                        (swap! uploads inc)
+                        (reset! texture/state {:id fake-texture :mat mat}))))
+    (intern 'cvlab.imgui.probe 'probe! (fn [id info] (swap! probes assoc id info)))
+    (engine/set-notify! (fn []))
+    (try
+      (engine/start! {:kind :pattern :width 96 :height 64})
+      (until! "first frame" #(some? @engine/current))
+      (frame!)
+      (check "the frame was uploaded" (= (:frame @engine/current) (:mat @texture/state)))
+      (check "the frame is drawn with its texture" (= 1 (h/texture-commands fake-texture)))
+      (check "the status line shows the source" (re-find #"fps" (str (:text (get @probes "status")))))
+
+      ;; a frame is uploaded once, however many UI frames show it
+      (let [n @uploads]
+        (engine/cancel!)
+        (dotimes [_ 3] (frame!))
+        (check "an unchanged frame is not uploaded again" (= n @uploads)))
+
+      ;; the worker's frames keep arriving
+      (engine/start! {:kind :pattern :width 96 :height 64})
+      (let [n @uploads]
+        (until! "new frames upload" #(> @uploads (+ n 2))))
+
+      ;; the process fn is applied: gray frames have one channel
+      (intern 'cvlab.engine 'process (fn [m] (cv/gray m)))
+      (until! "process change shows" #(= 1 (cv/channels (:frame @engine/current))))
+      (intern 'cvlab.engine 'process identity)
+
+      ;; ui! work runs on the next frame, and its result is delivered
+      (let [ran (atom 0)
+            result (main/ui! (fn [] (swap! ran inc) :done))]
+        (check "ui! work waits for a frame" (zero? @ran))
+        (frame!)
+        (check "ui! work runs on the frame" (= 1 @ran))
+        (check "ui! delivers the result" (= :done (if (realized? result) @result :pending)))
+        (frame!)
+        (check "ui! work runs once" (= 1 @ran)))
+      (let [result (main/ui! (fn [] (throw (ex-info "boom" {}))))]
+        (frame!)
+        (check "ui! delivers the exception" (= "boom" (when (realized? result) (ex-message @result)))))
+
+      ;; an error from the engine shows in the status line
+      (engine/start! {:kind :file :path "target/missing-imgui-video.avi"})
+      (until! "error shown" #(re-find #"error: " (str (:text (get @probes "status")))))
+      (finally
+        (intern 'cvlab.engine 'process identity)
+        (intern 'cvlab.imgui.probe 'probe! (fn [_ _] nil))
+        (engine/shutdown!)
+        (h/shutdown!)))
+    (check "sources closed" (zero? (cv/open-count)))
+    (check "no leaked frames" (= base (cv/live-count))))
+  (if (empty? @failures)
+    (println "imgui root pulls frames from the engine")
+    (throw (ex-info "imgui window test failed" {:failures @failures}))))

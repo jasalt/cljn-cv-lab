@@ -1,6 +1,10 @@
 {"e01" {:ns e01-hello :flavour :imgui-overlay :example :upstream}
  "overlay-test" {:ns imgui-overlay.overlay-test :flavour :imgui-overlay :success "^jank-imgui overlay passed$"}
  "e04" {:ns e04-overlay :flavour :imgui-overlay}
+ "imgui.main" {:ns cvlab.imgui.main :flavour :imgui}
+ "imgui.panel-test" {:ns cvlab.imgui.panel-test :flavour :imgui :success "^imgui panel and pipeline atom stay in sync$"}
+ "imgui.canvas-test" {:ns cvlab.imgui.canvas-test :flavour :imgui :success "^imgui canvas draws scenes on the draw list$"}
+ "imgui.window-test" {:ns cvlab.imgui.window-test :flavour :imgui :success "^imgui root pulls frames from the engine$"}
  "qt.main"          {:ns cvlab.qt.main          :flavour :qt}
  "bench"         {:ns cvlab.bench         :flavour :qt}
  "qt.spike-test"    {:ns cvlab.qt.spike-test    :flavour :qt :success "^spike opencv ops, sources and errors passed$"}

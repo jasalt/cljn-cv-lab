@@ -1,0 +1,52 @@
+(ns cvlab.imgui.texture
+  "One OpenGL texture for the frame on screen, reused for every frame.
+
+   Only the UI thread calls `sync!`, inside the frame loop, where the GL
+   context is current (a context does not exist before the first frame, so the
+   texture is created on first use). The frame's pixels are read from the Mat
+   that `cvlab.engine/current` holds, which stays alive until the engine
+   replaces it, and `sync!` runs before that happens."
+  (:require [cvlab.vision :as cv]
+            [imgui.staging.backend.glfw-opengl2 :as bx])
+  (:include "cvlab/mat_handle.hpp"))
+
+;; The address is valid while the handle is alive. update-texture! uploads
+;; synchronously, so the pixels are not read after sync! returns.
+(cpp/raw "namespace cvlab_imgui {
+inline long long pixels(cv::Mat const &m) { return static_cast<long long>(reinterpret_cast<uintptr_t>(m.data)); }
+// Row length in pixels, for GL_UNPACK_ROW_LENGTH.
+inline int stride(cv::Mat const &m) { return static_cast<int>(m.step / m.elemSize()); }
+}")
+
+(defonce state
+  ;; :id GL texture id or nil, :mat the handle last uploaded
+  (atom {:id nil :mat nil}))
+
+(defn id-for
+  "The texture id if `mat` is the frame that was uploaded, else nil."
+  [mat]
+  (let [{:keys [id] uploaded :mat} @state]
+    (when (and id (identical? mat uploaded)) id)))
+
+(defn- upload! [id mat]
+  (let [{:keys [width height]} (cv/size mat)
+        format (case (long (cv/channels mat)) 1 :gray 3 :bgr 4 :bgra
+                     (throw (ex-info "unsupported frame" {:channels (cv/channels mat)})))
+        error (bx/update-texture! id (cv/native #(cpp/cvlab_imgui.pixels mat) {:op :texture})
+                                  width height format
+                                  (cv/native #(cpp/cvlab_imgui.stride mat) {:op :texture}))]
+    (when-not (zero? error)
+      (throw (ex-info "texture upload failed" {:gl-error error})))))
+
+(defn sync!
+  "Upload `mat` unless it is already the uploaded frame. nil is ignored."
+  [mat]
+  (when (and mat (not (identical? mat (:mat @state))))
+    (let [id (or (:id @state) (bx/make-texture))]
+      (upload! id mat)
+      (reset! state {:id id :mat mat}))))
+
+(defn forget!
+  "Drop the references. Destroying the GL context deletes the texture."
+  []
+  (reset! state {:id nil :mat nil}))

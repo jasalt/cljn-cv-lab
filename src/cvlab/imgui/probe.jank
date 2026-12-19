@@ -1,0 +1,7 @@
+(ns cvlab.imgui.probe
+  "The only test seam in the ImGui shell. The panel and the main window call
+   `(probe! id info)` right after each widget, so a test can rebind this var
+   (with `intern`) to record where the widget is and what it shows. The default
+   does nothing.")
+
+(defn probe! [id info] nil)
