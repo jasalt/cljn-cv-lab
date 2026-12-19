@@ -49,16 +49,21 @@ and videoio stay inside `libcvlab.so`, so the JIT parses little OpenCV.
 
 ## Running
 
-On x86-64 Linux, use Nix with `nix-command` and `flakes` enabled. A single
-checkout of this repository is enough: `flake.nix` and `flake.lock` pin
-everything from GitHub:
+On Linux (x86-64) and macOS (Apple Silicon), use Nix with `nix-command` and
+`flakes` enabled. The flake pins Dear ImGui from GitHub and expects sibling
+checkouts for the rest (the pinned revisions carry the macOS fixes):
 
 | Input | Source | Revision |
 |---|---|---|
-| `jank` | clojurenative/clojurenative (with submodules) | `5756c34` |
-| `cljn-qt` | jasalt/cljn-qt | `8318b2c` |
-| `jank-imgui` | kylc/jank-imgui | `424e641` |
+| `jank` | ../clojurenative, branch `llm-macos-fixes` (with submodules) | `8b6e309` |
+| `cljn-qt` | ../cljn-qt | `9a392e9` |
+| `jank-imgui` | ../jank-imgui | `424e641` |
 | `imgui` | ocornut/imgui (Dear ImGui) | `d15966f` |
+
+macOS status: the `core` and `qt` suites pass offscreen (aarch64-darwin,
+OpenCV 4.13, Qt 6.12), including the AOT `qt.main` binary. The `imgui`
+flavour needs a `gl` pkg-config entry, which macOS does not provide
+(OpenGL comes as a framework); it remains Linux-only for now.
 
 `nix develop` provides Babashka and the compiler, and sets `CLJN_QT_SRC`,
 `JANK_IMGUI_SRC` and `CVLAB_IMGUI_SRC` to the pinned sources in the Nix store.
