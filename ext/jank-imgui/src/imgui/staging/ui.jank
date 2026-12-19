@@ -52,22 +52,6 @@
 
 ;; - Widgets: regular sliders --------------------------------------------
 
-;; unit: on-change
-(cpp/raw "
-namespace imgui::ui {
-  inline int slider_int(jtl::immutable_string const &label, int v, int lo, int hi,
-                        jtl::immutable_string const &fmt) {
-    ImGui::SliderInt(label.c_str(), &v, lo, hi, fmt.c_str());
-    return v;
-  }
-
-  inline float slider_float(jtl::immutable_string const &label, float v, float lo, float hi,
-                            jtl::immutable_string const &fmt) {
-    ImGui::SliderFloat(label.c_str(), &v, lo, hi, fmt.c_str());
-    return v;
-  }
-}
-")
 
 (defn ^{:upstream/unit :on-change} slider-int
   "Integer slider. Returns the current value, and calls `:on-change` with
@@ -75,7 +59,9 @@ namespace imgui::ui {
   \"\" hides the value)."
   [{:keys [label value min max format on-change]
     :or   {min 0 max 100 format "%d"}}]
-  (let [new (int (cpp/imgui.ui.slider_int label (int value) (int min) (int max) format))]
+  (let [v (cpp/int (int value))
+        _ (cpp/ImGui.SliderInt label (cpp/& v) (int min) (int max) format)
+        new (int v)]
     (when (and on-change (not= new value))
       (on-change new))
     new))
@@ -84,7 +70,9 @@ namespace imgui::ui {
   "Float slider. See `slider-int`; the default `:format` is \"%.3f\"."
   [{:keys [label value min max format on-change]
     :or   {min 0.0 max 1.0 format "%.3f"}}]
-  (let [new (double (cpp/imgui.ui.slider_float label (float value) (float min) (float max) format))]
+  (let [v (cpp/float (float value))
+        _ (cpp/ImGui.SliderFloat label (cpp/& v) (float min) (float max) format)
+        new (double v)]
     (when (and on-change (not= new (double (float value))))
       (on-change new))
     new))

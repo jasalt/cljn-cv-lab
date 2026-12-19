@@ -38,8 +38,8 @@ change callers compare it with the old value themselves. This adds an optional
 Keeping state in an atom that other code also changes (a REPL, a worker) is
 the normal way to build an ImGui app in Clojure, and `:on-change` removes the
 `let` / `not=` / `when` around each widget. The sliders are new because
-upstream's "regular sliders" section is empty. The C++ shims take the value by
-copy and return the edited value, so no pointer crosses into jank.
+upstream's "regular sliders" section is empty. Like upstream's `checkbox`,
+they bind a native local and pass its address to ImGui; no C++ shim is needed.
 
 ### Compatibility
 
@@ -47,11 +47,11 @@ Backward compatible: `checkbox` and `radio-button` accept the same maps and
 return the same values (checked against upstream's behaviour); `:on-change` is
 optional. `input-text` and `input-text-multiline` keep their 2-arity form
 `(input-text label text)` and gain an attrs-map arity. New vars: `slider-int`,
-`slider-float`, plus a C++ shim block.
+`slider-float`.
 
 ### Files
 
-`src/imgui/ui.jank`: replaces 4 forms, adds 3 and one `cpp/raw` block (52 insertions, 5 deletions).
+`src/imgui/ui.jank`: replaces 4 forms and adds 3.
 
 ## Tests
 
