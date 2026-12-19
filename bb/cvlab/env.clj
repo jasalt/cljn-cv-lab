@@ -3,15 +3,43 @@
             [babashka.process :as p]
             [clojure.string :as str]))
 
+(def ^:private macos?
+  (str/starts-with? (System/getProperty "os.name") "Mac"))
+
 (defn pkg [& args]
   (-> (apply p/shell {:out :string} "pkg-config" args) :out str/trim (str/split #"\s+")))
 
+(defn- qt-libdir []
+  (str/trim (:out (p/shell {:out :string} "pkg-config" "--variable=libdir" "Qt6Core"))))
+
+(defn lib-name [base]
+  ;; jank resolves -lcvlab through the JIT's linker, which on macOS only
+  ;; looks for .dylib; plain .so names fail to materialize.
+  (if macos? (str "lib" base ".dylib") (str "lib" base ".so")))
+
+(defn lib-flag [base]
+  ;; Absolute -l paths reach ld as direct inputs and dlopen verbatim.
+  (if macos?
+    (str "-l" (fs/absolutize (fs/path "target" (lib-name base))))
+    (str "-l" base)))
+
 (defn jank-flags [flags]
-  (mapcat (fn [flag]
-            (cond
-              (re-find #"^-[IDL]" flag) [(subs flag 0 2) (subs flag 2)]
-              (str/starts-with? flag "-l") [flag]))
-          flags))
+  ;; On macOS pkg-config also emits -F<dir> (dropped: jank's JIT parses
+  ;; neither -F nor -iframework) and `-framework X`; map the latter to jank's
+  ;; --framework plus -l<libdir>/X.framework/X so the dylib links and loads.
+  (let [libdir (when (and macos? (some #(= % "-framework") flags)) (qt-libdir))]
+    (loop [[tok & more] flags, out []]
+      (cond
+        (nil? tok) out
+        (contains? #{"-framework" "--framework"} tok)
+        (let [fw (first more)]
+          (recur (rest more)
+                 (cond-> (into out ["--framework" fw])
+                   (seq libdir) (into [(str "-l" libdir "/" fw ".framework/" fw)]))))
+        (str/starts-with? tok "-F") (recur more out)
+        (re-find #"^-[IDL]" tok) (recur more (into out [(subs tok 0 2) (subs tok 2)]))
+        (str/starts-with? tok "-l") (recur more (conj out tok))
+        :else (recur more out)))))
 
 (defn stale? [output inputs]
   (or (not (fs/exists? output)) (seq (fs/modified-since output inputs))))
@@ -64,9 +92,9 @@
             (concat ["-D" "QT_NO_KEYWORDS"] (jank-flags (pkg "--cflags" "--libs" "Qt6Widgets"))))
           (when-not (= flavour :imgui-overlay)
             (concat (jank-flags (pkg "--cflags-only-I" "--libs-only-L" "opencv4"))
-                    ["-lopencv_core" "-L" (str (fs/absolutize "target")) "-lcvlab"
+                    ["-lopencv_core" "-L" (str (fs/absolutize "target")) (lib-flag "cvlab")
                      "-I" (str (fs/absolutize "src")) "-I" (str (fs/absolutize "native"))]))
-          (when (= flavour :qt) ["-lcvlab_qt" "-I" (qt-src)])
+          (when (= flavour :qt) [(lib-flag "cvlab_qt") "-I" (qt-src)])
           (when (#{:imgui :imgui-overlay} flavour)
             (let [root (fs/absolutize "target/deps/imgui")]
               (concat ["-I" (str root "/include") "-I" (str root "/include/backends")

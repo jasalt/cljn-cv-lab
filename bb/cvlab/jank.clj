@@ -24,8 +24,8 @@
                     (str "target/_cache/" id) "compile" (str module) "--name" id])
         native-files (concat (mapcat #(fs/glob % "**.hpp") modules)
                              (when-not (= :imgui-overlay flavour)
-                               (concat (fs/glob "native" "**.hpp") ["target/libcvlab.so"]))
-                             (when (= :qt flavour) ["target/libcvlab_qt.so"])
+                               (concat (fs/glob "native" "**.hpp") [(str "target/" (env/lib-name "cvlab"))]))
+                             (when (= :qt flavour) [(str "target/" (env/lib-name "cvlab_qt"))])
                              (when (#{:imgui :imgui-overlay} flavour) ["target/deps/imgui/stamp.edn"]))]
     {:args args
      :key (env/fingerprint args (concat native-files
