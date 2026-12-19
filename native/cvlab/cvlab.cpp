@@ -108,6 +108,26 @@ namespace cvlab
       }
     };
 
+    // V4L2 reads fail transiently (select timeout, DQBUF EAGAIN, a dropped USB
+    // frame) and a device can wedge until reopened. Retry once, then reopen.
+    struct camera_source : source
+    {
+      int index;
+      cv::VideoCapture cap;
+      camera_source(int index, cv::VideoCapture c) : index{ index }, cap{ std::move(c) } {}
+      bool read_once(cv::Mat &out) { return cap.isOpened() && cap.read(out) && !out.empty(); }
+      bool read(cv::Mat &out) override
+      {
+        if(read_once(out) || read_once(out))
+        {
+          return true;
+        }
+        cap.release();
+        cap.open(index, cv::CAP_V4L2);
+        return read_once(out);
+      }
+    };
+
     std::mutex registry_m;
     std::unordered_map<long long, std::shared_ptr<source>> sources;
     long long next_id{ 1 };
@@ -184,7 +204,7 @@ namespace cvlab
     {
       throw std::runtime_error{ "cvlab: camera " + std::to_string(index) + " not available" };
     }
-    return add(std::make_shared<capture_source>(std::move(c), false));
+    return add(std::make_shared<camera_source>(index, std::move(c)));
   }
 
   long long open_file(QString const &path)
