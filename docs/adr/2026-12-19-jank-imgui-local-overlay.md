@@ -1,7 +1,7 @@
 # ADR: jank-imgui additions as a project-local overlay shaped for upstream
 
 - Date: 2026-12-19
-- Status: Accepted, implemented (units staged; none submitted upstream)
+- Status: Accepted, implemented (six units drafted as PR texts; none submitted upstream)
 - Parent: [gui-shells-and-shared-core](2026-12-19-gui-shells-and-shared-core.md)
 
 ## Context
@@ -323,6 +323,17 @@ Added during the ImGui shell (Step 6): unit **`:item-width`**
 (`imgui.staging.ui/set-next-item-width`, one form), because the shell sizes
 sliders and combos. `bb overlay:branch item-width` pastes cleanly into a
 throwaway clone. Six units are staged now.
+
+Upstream drafts (Step 8): each unit has PR text under
+`docs/upstream-issues/2026-12-19-jank-imgui-<unit>/README.md` and is marked
+`:drafted` in `upstream.edn`. Found while preparing them: kylc/jank-imgui has
+no issues or PRs (checked through the GitHub API) and its HEAD is still the base;
+upstream's only test is a failing FIXME placeholder, so the PRs say the
+headless harness is optional; `bb overlay:branch` refuses a dirty tree and
+checks out in the sibling checkout, so run it with `JANK_IMGUI_SRC` pointing at
+a throwaway clone (`/tmp/...`) and never the sibling; on-change (`input-text*`)
+and texture-wake need a manual paste, which the tool prints; the five units
+that paste automatically build upstream's `e01` (`bb build:example e01`).
 
 Validation:
 

@@ -53,3 +53,15 @@ manual paste. Run it only when preparing a pull request.
 
 Run the demo with `bb run e04` (or `bb run e04 --frames 60` to exit after 60
 frames).
+
+## Upstream drafts
+
+Every unit has PR text in
+`docs/upstream-issues/2026-12-19-jank-imgui-<unit>/README.md` (status
+`:drafted`). Nothing has been submitted. To reproduce a patch, use a throwaway
+clone, not the sibling checkout:
+
+```sh
+git clone https://github.com/kylc/jank-imgui /tmp/ji
+JANK_IMGUI_SRC=/tmp/ji/src nix develop -c bb overlay:branch <unit>
+```

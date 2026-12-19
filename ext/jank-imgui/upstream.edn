@@ -5,22 +5,22 @@
 ;; comment line). The upstream file is the staged path without "staging/".
 ;; :replaces lists upstream vars the unit redefines as a backward-compatible
 ;; superset; every other staged var must be new.
-;; :status is :staged, :drafted, :submitted (add :pr) or :merged (add :commit).
+;; :status is :staged, :drafted (PR text in docs/upstream-issues/2026-12-19-jank-imgui-<unit>/), :submitted (add :pr) or :merged (add :commit).
 {:repo "https://github.com/kylc/jank-imgui"
  :base "424e64152a3828e04c625c75ec8c597fd370245c"
  :units
  {:on-change    {:title    "Inputs: optional :on-change callback; slider-int and slider-float"
                  :replaces [checkbox radio-button input-text input-text-multiline]
-                 :status   :staged}
+                 :status   :drafted}
   :item-width   {:title  "set-next-item-width"
-                 :status :staged}
+                 :status :drafted}
   :scopes       {:title  "with-id and with-disabled scopes that unwind on exceptions"
-                 :status :staged}
+                 :status :drafted}
   :combo        {:title  "combo over {:text :value} items"
-                 :status :staged}
+                 :status :drafted}
   :draw         {:title    "imgui.draw: window draw-list primitives"
                  :files    ["src/imgui/draw.jank"]
                  :quickdoc ["src/imgui/draw.jank"]
-                 :status   :staged}
+                 :status   :drafted}
   :texture-wake {:title  "OpenGL2 backend: textures and cross-thread wake!"
-                 :status :staged}}}
+                 :status :drafted}}}

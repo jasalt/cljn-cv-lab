@@ -149,7 +149,7 @@ A shell must not hard-code any of these.
 
 ## Implementation notes
 
-All steps are done except the upstream PR drafts (step 8).
+All steps are done. Step 8 produced six PR drafts that are not filed.
 
 - Steps 0-6 landed as the epic `cljn-cv-lab-qe8`: Babashka tasks, ClojureNative
   pinned (now via a plain Nix flake, not devenv), Mat ownership separated from
