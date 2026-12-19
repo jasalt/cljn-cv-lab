@@ -8,6 +8,7 @@
 
 #include <opencv2/core.hpp>
 #include <string>
+#include <vector>
 
 namespace cvlab
 {
@@ -15,6 +16,9 @@ namespace cvlab
   // Each returns a new source id; throws if the source can't be opened.
   long long open_pattern(int width, int height);
   long long open_camera(int index);
+  // Camera display names in index order; empty where cameras can't be
+  // enumerated (Linux for now), so callers fall back to "Camera 0".
+  std::vector<std::string> camera_names();
   long long open_file(std::string const &path); // loops at end of file
   // Frees the source. Unknown ids are ignored.
   void close(long long id);

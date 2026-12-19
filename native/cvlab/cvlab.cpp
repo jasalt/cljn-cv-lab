@@ -27,6 +27,7 @@
 // mac_camera.mm: built-in cameras first, so camera 0 is the machine's own
 // rather than whatever uniqueID sorting puts first.
 int cvlab_camera_remap(int index);
+std::vector<std::string> cvlab_camera_names();
 #endif
 
 namespace cvlab
@@ -189,6 +190,15 @@ namespace cvlab
       throw std::runtime_error{ "cvlab: pattern must be at least 16x16" };
     }
     return add(std::make_shared<pattern_source>(width, height));
+  }
+
+  std::vector<std::string> camera_names()
+  {
+#ifdef __APPLE__
+    return cvlab_camera_names();
+#else
+    return {};
+#endif
   }
 
   long long open_camera(int index)

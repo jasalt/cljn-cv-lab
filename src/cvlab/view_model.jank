@@ -41,9 +41,16 @@
      [:text (:placeholder-text layout/colors) 16 [16 32]
       (if-let [e (:error state)] (str (:no-source layout/text) e) (:no-frame layout/text))]]))
 
+(defn- camera-items []
+  (let [names (try (cv/camera-names) (catch :default _ nil))]
+    (if (seq names)
+      (map-indexed (fn [i name] {:text (str "Camera " i " (" name ")")
+                                 :value {:kind :camera :index i}}) names)
+      ;; Enumeration unavailable: keep the always-tried default.
+      [{:text "Camera 0" :value {:kind :camera :index 0}}])))
+
 (defn source-items [extra]
-  (into [{:text "Test pattern" :value cli/default-source}
-         {:text "Camera 0" :value {:kind :camera :index 0}}]
+  (into (into [{:text "Test pattern" :value cli/default-source}] (vec (camera-items)))
         (map (fn [spec] {:text (str "File: " (:path spec)) :value spec}))
         extra))
 

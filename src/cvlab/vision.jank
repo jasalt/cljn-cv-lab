@@ -52,6 +52,11 @@
 
 (defn open-count [] (native #(cpp/cvlab.open_count) {:op :open-count}))
 
+(defn camera-names
+  "Camera display names in index order; empty where enumeration is unavailable,
+   so callers fall back to a single `Camera 0` entry."
+  [] (native #(cpp/cvlab.camera_names) {:op :camera-names}))
+
 (defn live-count [] (cpp/cvlab.live_count))
 
 (defn collect! [] (cpp/cvlab.collect) nil)
