@@ -1,16 +1,14 @@
 (ns cvlab.errors
   (:include "jank/error.hpp" "exception"))
 
-(cpp/raw "namespace cvlab {
-inline auto runtime_error_message(jank::error_ref const &e) { return e->message.c_str(); }
-}")
-
 (defn translate
   "Call f, translating native and ClojureNative runtime errors to ex-info.
-   Explicitly thrown ClojureNative values are left unchanged."
+   Runtime errors are either jank::error_ref (for example a failed cast) or a
+   std::exception (for example invalid_arity when calling nil), so both are
+   caught. Explicitly thrown ClojureNative values are left unchanged."
   [f data]
   (try (f)
        (catch cpp/jank.error_ref e
-         (throw (ex-info (str (cpp/cvlab.runtime_error_message e)) data)))
+         (throw (ex-info (str (.-message (cpp/* e))) data)))
        (catch cpp/std.exception e
          (throw (ex-info (str (cpp/.what e)) data)))))
