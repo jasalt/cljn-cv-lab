@@ -3,8 +3,9 @@
 An OpenCV desktop demo in ClojureNative (jank) with two interchangeable GUI
 shells over one shared core: retained-mode Qt
 ([cljn-qt](https://github.com/jasalt/cljn-qt)) and immediate-mode Dear ImGui
-([jank-imgui](https://github.com/kylc/jank-imgui)). See [plan.md](plan.md) and
-the decisions in [docs/adr/](docs/adr/README.md).
+([jank-imgui](https://github.com/kylc/jank-imgui)). See the
+[architecture decisions](docs/adr/README.md) or the
+[historical design sketch](docs/history/2026-12-18-plan.md).
 
 A window shows the test pattern, a camera or a video file. A worker thread
 (`cvlab.engine` future) grabs each frame and runs it through the pipeline; the
@@ -44,8 +45,7 @@ order, labels and behaviour; the widgets look like their toolkit.)
 ```
 
 Only `opencv2/core.hpp` (for `cv::Mat`) is visible to ClojureNative; imgproc
-and videoio stay inside `libcvlab.so`, so the JIT parses little OpenCV
-(plan §5).
+and videoio stay inside `libcvlab.so`, so the JIT parses little OpenCV.
 
 ## Running
 
