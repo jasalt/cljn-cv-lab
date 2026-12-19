@@ -302,12 +302,15 @@ Deviations from the sketches above, each found by compiling:
   alias, which does not exist once the form is pasted into `imgui.ui`, and
   `overlay:branch` only strips the `ui/` prefix. Using the C++ calls compiles
   both staged and pasted (checked by compiling `e01` on a pasted branch).
-- **`imgui.draw` passes colours as packed `long long`** and draws polylines
-  through `PathLineTo`/`PathStroke` per point, instead of a C++ shim that takes
-  a flat float vector. No pointer or vector crosses a ClojureNative function.
-  `with-clip-rect` expands to public `push-clip-rect`/`pop-clip-rect`, because
-  macros expand in the caller's module, which does not contain the `cpp/raw`
-  shim.
+- **`imgui.draw` and the sliders call Dear ImGui through C++ interop forms,
+  without `cpp/raw` shims.** Draw functions call `ImDrawList` members on
+  `ImGui::GetWindowDrawList()`, cast packed colours to `ImU32`, and draw
+  polylines through `PathLineTo`/`PathStroke` per point. Sliders bind a native
+  local and pass `(cpp/& v)`, like upstream's `checkbox`. Interop calls with
+  default arguments need exact argument types (`PathStroke` has two
+  overloads), and ImGui enums are passed through `cpp/cast` because they don't
+  convert to jank integers. `with-clip-rect` expands to public
+  `push-clip-rect`/`pop-clip-rect`.
 - **`update-texture!` takes the integer address of the pixels**
   (`update_texture_at`) instead of a pointer; ClojureNative cannot cast to
   `void*` from jank code. The pointer-taking `update_texture` stays in the same
