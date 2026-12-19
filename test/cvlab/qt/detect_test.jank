@@ -48,6 +48,9 @@ inline bool save(long long id, QString const &path) { return jqt::widget(id)->gr
 (defn -main [& _]
   (let [base (+ (cv/live-count) (r/live-count))
         blank (cv/blank 320 240 90 120 60)]
+    ;; Always: the cascade directory resolves without $CVLAB_CASCADES (bb test unsets it).
+    (check "default cascade file exists"
+           (boolean (re-find #"opencv_storage" (slurp (cv/cascade-path cv/face-cascade)))))
     ;; Always: no faces in a flat frame, errors are reported.
     (check "no faces in a flat frame" (= [] (cv/detect-faces blank)))
     (check "bad cascade throws" (re-find #"can't load cascade" (str (thrown #(cv/detect-faces blank {:cascade "nope.xml"})))))

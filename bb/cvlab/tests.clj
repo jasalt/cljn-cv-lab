@@ -14,7 +14,11 @@
 
 (defn check! [id pattern]
   (let [bin (jank/binary! id)
-        env (assoc (jank/runtime-env (:flavour (jank/target! id))) "QT_QPA_PLATFORM" (or (System/getenv "QT_QPA_PLATFORM") "offscreen"))
+        env (assoc (jank/runtime-env (:flavour (jank/target! id)))
+                    ;; Empty: tests use the cascade directory built into libcvlab,
+                    ;; as a user outside `nix develop` does.
+                    "CVLAB_CASCADES" ""
+                    "QT_QPA_PLATFORM" (or (System/getenv "QT_QPA_PLATFORM") "offscreen"))
         {:keys [exit out]} (p/shell {:extra-env env :continue true :out :string :err :out}
                                     "timeout" (or (System/getenv "CVLAB_TEST_TIMEOUT") "300") bin)]
     (print out)

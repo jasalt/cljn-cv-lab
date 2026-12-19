@@ -201,6 +201,11 @@ handles leak in any variant. Not compared with Python/PySide yet.
 - Not measured: startup time to first frame, or a comparison with an
   equivalent Python/PySide script (plan open question 3). `bb bench` covers
   per-frame cost only.
+- Face detection finds OpenCV's cascades through `$CVLAB_CASCADES` (set by the
+  flake), else through the directory baked into `libcvlab.so` at build time, so
+  `target/qt.main` and `target/imgui.main` also work outside `nix develop` as
+  long as that OpenCV is still in the Nix store. `bb test` runs with the
+  variable empty to cover this.
 - `bb test core` runs pipeline, engine, scene and view-model tests without
   either toolkit. `bb test qt` runs spike, panel, window, canvas and detect
   offscreen. `bb test imgui` runs the ImGui panel, canvas and window tests

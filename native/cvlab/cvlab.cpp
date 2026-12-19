@@ -311,12 +311,21 @@ namespace cvlab
 
   std::string cascade_dir()
   {
+    // $CVLAB_CASCADES overrides the directory found when libcvlab was built
+    // (OpenCV's own install prefix, see bb/cvlab/native.clj).
     auto const *d{ std::getenv("CVLAB_CASCADES") };
-    return d ? std::string{ d } : std::string{};
+    if(d && *d) return std::string{ d };
+#ifdef CVLAB_DEFAULT_CASCADES
+    return CVLAB_DEFAULT_CASCADES;
+#else
+    return std::string{};
+#endif
   }
 
   cv::Mat detect_faces(cv::Mat const &m, std::string const &cascade_path, int min_neighbors)
   {
+    if(cascade_path.empty() || (cascade_path.front() == '/' && cascade_path.find('/', 1) == std::string::npos))
+      throw std::runtime_error{ "cvlab: no cascade directory (set CVLAB_CASCADES): " + cascade_path };
     auto const c{ load_cascade(cascade_path) };
     cv::Mat small{ mat_gray(m) };
     double const f{ std::min(1.0, 320.0 / small.cols) };

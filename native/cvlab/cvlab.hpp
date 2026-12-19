@@ -34,7 +34,8 @@ namespace cvlab
   std::string mat_pixel(cv::Mat const &m, int x, int y);    // "#rrggbb"
 
   // ---- detection -----------------------------------------------------------------
-  // Directory with OpenCV's Haar cascades ($CVLAB_CASCADES, set by the Nix shell), or "".
+  // Directory with OpenCV's Haar cascades: $CVLAB_CASCADES, else the one found at
+  // build time (CVLAB_DEFAULT_CASCADES), or "".
   std::string cascade_dir();
   // Haar cascade face detection. Returns an N x 4 CV_32S Mat of [x y w h] in m's
   // pixel coordinates. The cascade is loaded once per path and cached; detection
