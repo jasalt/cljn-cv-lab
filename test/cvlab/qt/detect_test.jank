@@ -65,6 +65,17 @@ inline bool save(long long id, QString const &path) { return jqt::widget(id)->gr
       (cv/release! (:frame res)))
     (cv/release! blank)
     (check "flat checks leak nothing" (= base (+ (cv/live-count) (r/live-count)))))
+  (let [source (cv/open! {:kind :pattern :width 96 :height 64})]
+    (try
+      (let [frame (cv/grab source)
+            gray (cv/gray frame)
+            sample (fn [] (mapv #(cv/pixel gray % 12) (range 96)))
+            before (sample)]
+        (try
+          (cv/detect-faces gray)
+          (check "detection leaves grayscale input unchanged" (= before (sample)))
+          (finally (cv/release! gray) (cv/release! frame))))
+      (finally (cv/close! source))))
   (if-not (cpp/cvlab_detect_test.exists photo)
     (do (println "detect-test: no" photo "- photo checks skipped (scripts/fetch-fixtures.sh)")
         (finish))

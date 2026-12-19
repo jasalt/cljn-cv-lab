@@ -333,11 +333,13 @@ namespace cvlab
     {
       cv::resize(small, small, {}, f, f, cv::INTER_AREA);
     }
-    cv::equalizeHist(small, small);
+    // A grayscale input may share its pixel buffer with small.
+    cv::Mat equalized;
+    cv::equalizeHist(small, equalized);
     std::vector<cv::Rect> found;
     {
       std::lock_guard l{ c->m };
-      c->c.detectMultiScale(small, found, 1.1, std::max(1, min_neighbors), 0,
+      c->c.detectMultiScale(equalized, found, 1.1, std::max(1, min_neighbors), 0,
                             { std::max(20, small.cols / 16), std::max(20, small.cols / 16) });
     }
     cv::Mat out(static_cast<int>(found.size()), 4, CV_32S);
