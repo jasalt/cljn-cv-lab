@@ -71,6 +71,10 @@ nix develop -c bb overlay:test       # jank-imgui overlay checks and tests
 nix develop -c bb bench 100          # AOT benchmark
 ```
 
+Set `CVLAB_JOBS=2` (or another positive integer) to build test targets in
+parallel. The default is one compiler job to limit memory use; tests run
+sequentially regardless of the build limit.
+
 The ImGui shell needs `../jank-imgui` (or `JANK_IMGUI_SRC`); the Qt shell needs
 `../cljn-qt` (or `CLJN_QT_SRC`). Neither needs the other.
 

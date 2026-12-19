@@ -13,6 +13,12 @@
   (is (every? #(= :qt (:flavour (val %))) (tests/select-tests ["qt"])))
   (is (thrown? Exception (tests/select-tests ["missing"]))))
 
+(deftest build-job-limit
+  (is (= 1 (tests/job-limit nil)))
+  (is (= 2 (tests/job-limit "2")))
+  (doseq [bad ["" "0" "-1" "too many" "2147483648"]]
+    (is (thrown-with-msg? Exception #"CVLAB_JOBS" (tests/job-limit bad)))))
+
 (deftest staleness
   (fs/with-temp-dir [dir {}]
     (let [out (fs/path dir "bin") src (fs/path dir "src")]
