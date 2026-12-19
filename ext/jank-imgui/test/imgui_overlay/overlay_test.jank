@@ -117,6 +117,17 @@
                     (draw/rect-filled [0 0] [5 5] "#fff")
                     true))))
 
+(defn item-width-unit []
+  (let [width (fn [w]
+                (let [centre (atom nil)
+                      run #(do (uix/set-next-item-width w)
+                               (uix/slider-int {:label "##w" :value 1 :min 0 :max 5})
+                               (reset! centre (h/item-center)))]
+                  (h/frame run)
+                  (h/frame run)
+                  (first @centre)))]
+    (check "set-next-item-width sizes the next item" (< (width 60) (width 200)))))
+
 (defn -main [& _]
   (h/init!)
   (try
@@ -124,6 +135,7 @@
     (scopes-unit)
     (combo-unit)
     (draw-unit)
+    (item-width-unit)
     (finally (h/shutdown!)))
   (if (empty? @failures)
     (println "jank-imgui overlay passed")

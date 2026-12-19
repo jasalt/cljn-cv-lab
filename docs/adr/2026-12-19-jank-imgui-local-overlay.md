@@ -319,9 +319,14 @@ Deviations from the sketches above, each found by compiling:
   A simulated click needs three frames (move, press, release) and a
   slider drag is a press at the left of the widget.
 
+Added during the ImGui shell (Step 6): unit **`:item-width`**
+(`imgui.staging.ui/set-next-item-width`, one form), because the shell sizes
+sliders and combos. `bb overlay:branch item-width` pastes cleanly into a
+throwaway clone. Six units are staged now.
+
 Validation:
 
-- `bb overlay:test` runs the boundary check, `overlay:check`, 25 named checks
+- `bb overlay:test` runs the boundary check, `overlay:check`, 26 named checks
   in `overlay-test` (return values equal upstream's, `:on-change` fires once,
   scopes balance when the body throws, combo picks fire once, every draw
   primitive adds vertices) and builds `e04`.

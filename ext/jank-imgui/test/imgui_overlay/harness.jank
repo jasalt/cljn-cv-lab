@@ -31,6 +31,16 @@ namespace imgui_overlay::harness {
     for (int i = 0; i < d->CmdListsCount; i++) last_vertices += d->CmdLists[i]->VtxBuffer.Size;
   }
 
+  // Draw commands of the last frame that use texture `id`.
+  inline int texture_commands(long long id) {
+    ImDrawData* d = ImGui::GetDrawData();
+    int n = 0;
+    for (int i = 0; i < d->CmdListsCount; i++)
+      for (const ImDrawCmd& c : d->CmdLists[i]->CmdBuffer)
+        if ((long long)c.GetTexID() == id) n++;
+    return n;
+  }
+
   inline void mouse(float x, float y, bool down) {
     ImGuiIO& io = ImGui::GetIO();
     io.AddMousePosEvent(x, y);
@@ -60,6 +70,19 @@ namespace imgui_overlay::harness {
         (reset! result (f)))
       (finally (cpp/imgui_overlay.harness.end_frame)))
     @result))
+
+(defn bare-frame
+  "Run `f` inside one ImGui frame without a surrounding window."
+  [f]
+  (cpp/imgui_overlay.harness.begin_frame)
+  (try
+    (f)
+    (finally (cpp/imgui_overlay.harness.end_frame))))
+
+(defn texture-commands
+  "Draw commands of the last frame that sample texture `id`."
+  [id]
+  (int (cpp/imgui_overlay.harness.texture_commands (long id))))
 
 (defn vertices
   "Vertices emitted by the last frame."

@@ -113,6 +113,14 @@ namespace imgui::ui {
        (on-change new))
      new)))
 
+;; - Layout -------------------------------------------------------------
+
+(defn ^{:upstream/unit :item-width} set-next-item-width
+  "Set the width of the next item in pixels. Negative values are relative to
+  the right edge of the content region (-1.0 fills the available width)."
+  [width]
+  (cpp/ImGui.SetNextItemWidth (float width)))
+
 ;; - Scoped IDs, sytles, colors -----------------------------------------
 
 (defn ^{:upstream/unit :scopes} begin-disabled [disabled?]

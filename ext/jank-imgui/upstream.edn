@@ -12,6 +12,8 @@
  {:on-change    {:title    "Inputs: optional :on-change callback; slider-int and slider-float"
                  :replaces [checkbox radio-button input-text input-text-multiline]
                  :status   :staged}
+  :item-width   {:title  "set-next-item-width"
+                 :status :staged}
   :scopes       {:title  "with-id and with-disabled scopes that unwind on exceptions"
                  :status :staged}
   :combo        {:title  "combo over {:text :value} items"
