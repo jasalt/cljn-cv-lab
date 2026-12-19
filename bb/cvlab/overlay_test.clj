@@ -57,3 +57,13 @@
     (is (= ["button" "same-line"] (map :name defs)))
     (is (= ";; - Widgets: main ---" (:section (first defs))))
     (is (= ";; - Layout ---" (:section (second defs))))))
+
+(deftest locked-rev-reads-flake-input
+  (fs/with-temp-dir [dir {}]
+    (write! dir "flake.lock" "{\"nodes\":{\"jank-imgui\":{\"locked\":{\"rev\":\"abc\"}}}}")
+    (is (= "abc" (overlay/locked-rev (str (fs/path dir "flake.lock")) "jank-imgui")))
+    (is (nil? (overlay/locked-rev (str (fs/path dir "flake.lock")) "cljn-qt")))))
+
+(deftest flake-pins-the-overlay-base
+  (is (= (:base (overlay/read-units overlay/default-root))
+         (overlay/locked-rev "flake.lock" "jank-imgui"))))

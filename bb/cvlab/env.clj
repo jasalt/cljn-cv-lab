@@ -34,17 +34,18 @@
   (when (str/blank? (System/getenv "JQT_NIX_ENV"))
     (throw (ex-info "Run inside 'nix develop' (e.g. nix develop -c bb dev qt)" {}))))
 
-(defn qt-src []
-  (let [src (or (System/getenv "CLJN_QT_SRC") "../cljn-qt/src")]
-    (when-not (fs/exists? (fs/path src "cljn_qt/core.jank"))
-      (throw (ex-info "cljn-qt not found; set CLJN_QT_SRC" {:path src})))
+(defn- pinned-src
+  "Source dir from `var`, which `nix develop` sets to the flake-pinned checkout."
+  [var marker]
+  (let [src (System/getenv var)]
+    (when-not (and src (fs/exists? (fs/path src marker)))
+      (throw (ex-info (str var " does not point at a checkout; run inside 'nix develop'")
+                      {:var var :path src})))
     (str (fs/canonicalize src))))
 
-(defn imgui-src []
-  (let [src (or (System/getenv "JANK_IMGUI_SRC") "../jank-imgui/src")]
-    (when-not (fs/exists? (fs/path src "imgui/ui.jank"))
-      (throw (ex-info "jank-imgui not found; set JANK_IMGUI_SRC" {:path src})))
-    (str (fs/canonicalize src))))
+(defn qt-src [] (pinned-src "CLJN_QT_SRC" "cljn_qt/core.jank"))
+
+(defn imgui-src [] (pinned-src "JANK_IMGUI_SRC" "imgui/ui.jank"))
 
 (defn module-path [{:keys [flavour example]}]
   (let [app ["src" "test"]

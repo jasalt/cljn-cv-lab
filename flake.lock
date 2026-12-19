@@ -1,5 +1,22 @@
 {
   "nodes": {
+    "cljn-qt": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1797698703,
+        "narHash": "sha256-+wOSJM7473c74oRi0O3m5O+/QEnZDogm+YLNZY+kNxk=",
+        "owner": "jasalt",
+        "repo": "cljn-qt",
+        "rev": "8318b2c487aa0e99b0680a97ece5ffc4fc4c90c7",
+        "type": "github"
+      },
+      "original": {
+        "owner": "jasalt",
+        "repo": "cljn-qt",
+        "rev": "8318b2c487aa0e99b0680a97ece5ffc4fc4c90c7",
+        "type": "github"
+      }
+    },
     "flake-parts": {
       "inputs": {
         "nixpkgs-lib": "nixpkgs-lib"
@@ -15,6 +32,23 @@
       "original": {
         "owner": "hercules-ci",
         "repo": "flake-parts",
+        "type": "github"
+      }
+    },
+    "imgui": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1781804933,
+        "narHash": "sha256-u7AB7ZixXSk/q6i22I6OW1rwI7yEGDTxsSD73ILk3Mc=",
+        "owner": "ocornut",
+        "repo": "imgui",
+        "rev": "d15966ff6cb48adacaae2f6d40230b4194d8ea70",
+        "type": "github"
+      },
+      "original": {
+        "owner": "ocornut",
+        "repo": "imgui",
+        "rev": "d15966ff6cb48adacaae2f6d40230b4194d8ea70",
         "type": "github"
       }
     },
@@ -38,6 +72,23 @@
         "submodules": true,
         "type": "git",
         "url": "https://github.com/clojurenative/clojurenative.git"
+      }
+    },
+    "jank-imgui": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1795728274,
+        "narHash": "sha256-8RXdTBrI7WN7g1zx6tIdF/M7+yRtShuF3CpY/0C1bBo=",
+        "owner": "kylc",
+        "repo": "jank-imgui",
+        "rev": "424e64152a3828e04c625c75ec8c597fd370245c",
+        "type": "github"
+      },
+      "original": {
+        "owner": "kylc",
+        "repo": "jank-imgui",
+        "rev": "424e64152a3828e04c625c75ec8c597fd370245c",
+        "type": "github"
       }
     },
     "nixpkgs": {
@@ -73,7 +124,10 @@
     },
     "root": {
       "inputs": {
+        "cljn-qt": "cljn-qt",
+        "imgui": "imgui",
         "jank": "jank",
+        "jank-imgui": "jank-imgui",
         "nixpkgs": [
           "jank",
           "nixpkgs"

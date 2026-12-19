@@ -357,3 +357,12 @@ Validation:
   and `texture-wake` are printed for a manual paste (their section has no
   insertion point, or they replace a var by calling it). The sibling
   `../jank-imgui` checkout was not touched.
+
+### Flake-pinned upstream (2026-12-19)
+
+jank-imgui is the `jank-imgui` flake input, and `JANK_IMGUI_SRC` defaults to
+its read-only store path. Since the store copy has no git metadata,
+`overlay:check` compares the `flake.lock` revision with `upstream.edn`'s
+`:base` and fails when they differ. The git HEAD warning still applies to a
+local checkout. `overlay:branch` refuses a read-only source; point
+`JANK_IMGUI_SRC` at a throwaway clone (see `ext/jank-imgui/README.md`).

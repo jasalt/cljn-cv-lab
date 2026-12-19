@@ -303,3 +303,22 @@ sync. `pkg-config` resolves `glfw3` and `gl`. The GLVND loader also needs a
 compatible driver: ImGui runs add the pinned Mesa library path. Without it,
 GLFW failed to find GLX framebuffer configs on Xvfb. Verified the visible
 `eo1-hello` window with `xdotool` on Xvfb. No ImPlot dependency is needed.
+
+### Flake-pinned sources (2026-12-19)
+
+cljn-qt (`8318b2c`), jank-imgui (`424e641`) and Dear ImGui (`d15966f`) are
+`flake = false` inputs in `flake.nix`, so a single checkout runs on Linux
+with Nix and no sibling repositories. This supersedes the sibling defaults
+above (`../cljn-qt/src`, `../jank-imgui/src`) and the Dear ImGui fetch from
+`../commons` or GitHub:
+
+- The dev shell's `shellHook` sets `CLJN_QT_SRC` and `JANK_IMGUI_SRC` to the
+  store paths unless they are already set, and `CVLAB_IMGUI_SRC` to the
+  Dear ImGui source. The bb tasks no longer have fallbacks; outside the shell
+  they fail with a message to run `nix develop`.
+- `bb imgui:deps` links `target/deps/imgui/src` to `CVLAB_IMGUI_SRC` and
+  builds from there. Its stamp records the store path, so changing the pin
+  rebuilds the library.
+- cljn-qt `8318b2c` is the last commit whose flake doesn't pin a custom
+  ClojureNative branch (`9eaa1b8` follows `llm-macos-fixes`). Only its
+  `src` is used; its flake is not evaluated.

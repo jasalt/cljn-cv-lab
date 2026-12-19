@@ -43,7 +43,7 @@ forms. Call sites stay the same.
 bb overlay:check            # shadowing, application references, unit tags
 bb overlay:test             # check + headless tests + AOT build of e04
 bb overlay:status           # unit table
-bb overlay:branch <unit>    # local branch in ../jank-imgui; never commits or pushes
+bb overlay:branch <unit>    # local branch in $JANK_IMGUI_SRC/..; never commits or pushes
 ```
 
 `overlay:branch` refuses a dirty work tree, replaces upstream vars a unit
@@ -58,8 +58,8 @@ frames).
 
 Every unit has PR text in
 `docs/upstream-issues/2026-12-19-jank-imgui-<unit>/README.md` (status
-`:drafted`). Nothing has been submitted. To reproduce a patch, use a throwaway
-clone, not the sibling checkout:
+`:drafted`). Nothing has been submitted. The default `JANK_IMGUI_SRC` is the
+read-only flake input, so prepare a patch in a throwaway clone:
 
 ```sh
 git clone https://github.com/kylc/jank-imgui /tmp/ji

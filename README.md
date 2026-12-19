@@ -49,12 +49,19 @@ and videoio stay inside `libcvlab.so`, so the JIT parses little OpenCV.
 
 ## Running
 
-On x86-64 Linux, use Nix with `nix-command` and `flakes` enabled. For the Qt
-app and tests, check out [cljn-qt](https://github.com/jasalt/cljn-qt) at
-`../cljn-qt` or set `CLJN_QT_SRC` to its `src` directory.
+On x86-64 Linux, use Nix with `nix-command` and `flakes` enabled. A single
+checkout of this repository is enough: `flake.nix` and `flake.lock` pin
+everything from GitHub:
 
-`nix develop` provides Babashka and the compiler pinned in `flake.nix` and
-`flake.lock`, including its submodules. No compiler checkout is required.
+| Input | Source | Revision |
+|---|---|---|
+| `jank` | clojurenative/clojurenative (with submodules) | `5756c34` |
+| `cljn-qt` | jasalt/cljn-qt | `8318b2c` |
+| `jank-imgui` | kylc/jank-imgui | `424e641` |
+| `imgui` | ocornut/imgui (Dear ImGui) | `d15966f` |
+
+`nix develop` provides Babashka and the compiler, and sets `CLJN_QT_SRC`,
+`JANK_IMGUI_SRC` and `CVLAB_IMGUI_SRC` to the pinned sources in the Nix store.
 The shell follows ClojureNative's nixpkgs revision for Qt, OpenCV and Mesa.
 Run `bb` tasks inside the shell, or use `nix develop -c` for one command:
 
@@ -75,10 +82,10 @@ Set `CVLAB_JOBS=2` (or another positive integer) to build test targets in
 parallel. The default is one compiler job to limit memory use; tests run
 sequentially regardless of the build limit.
 
-The ImGui shell needs `../jank-imgui` (or `JANK_IMGUI_SRC`); the Qt shell needs
-`../cljn-qt` (or `CLJN_QT_SRC`). Neither needs the other.
-
-To work on the compiler locally, use a checkout with initialized submodules:
+To use a local checkout of cljn-qt or jank-imgui, set `CLJN_QT_SRC` or
+`JANK_IMGUI_SRC` to its `src` directory before `nix develop`; the shell keeps
+values that are already set. To work on the compiler locally, use a checkout
+with initialized submodules:
 
 ```sh
 nix develop --override-input jank 'git+file:../clojurenative?submodules=1' --no-write-lock-file
@@ -89,9 +96,8 @@ to avoid reusing old AOT binaries.
 
 ### ImGui dependency and upstream example
 
-Check out [jank-imgui](https://github.com/kylc/jank-imgui) next to this
-repository (tested at `424e641`), or set `JANK_IMGUI_SRC` to its `src`
-directory. Dear ImGui itself is pinned and built by `bb imgui:deps`.
+jank-imgui and Dear ImGui come from the flake inputs. `bb imgui:deps` builds
+Dear ImGui and its GLFW/OpenGL2 backends into `target/deps/imgui`.
 
 ```sh
 nix develop -c bb imgui:deps         # build pinned Dear ImGui + GLFW/OpenGL2 backends
@@ -99,9 +105,8 @@ nix develop -c bb build:example e01  # AOT compile upstream's e01_hello.jank
 nix develop -c bb run e01            # launch the example, building if stale
 ```
 
-The first build fetches Dear ImGui from GitHub unless the pinned commit is
-available at `../commons/imgui-sys/lib/imgui`. `bb clean` keeps the dependency
-cache. Launching requires a display with OpenGL support.
+`bb clean` keeps the dependency build. Launching requires a display with
+OpenGL support.
 
 ### From the REPL (`bb dev qt`, `bb dev imgui`)
 

@@ -2,7 +2,9 @@
   "Tasks for the project-local jank-imgui overlay (ext/jank-imgui).
   See docs/adr/2026-12-19-jank-imgui-local-overlay.md."
   (:require [babashka.fs :as fs]
+            [cheshire.core :as json]
             [cvlab.checks :as checks]
+            [cvlab.env :as env]
             [cvlab.jank :as jank]
             [cvlab.tests :as tests]
             [babashka.process :as p]
@@ -118,11 +120,20 @@
                     ": rebase the staged forms"))))
     {:errors @errors :warnings @warnings}))
 
-(defn upstream-src []
-  (or (System/getenv "JANK_IMGUI_SRC") "../jank-imgui/src"))
+(defn upstream-src [] (env/imgui-src))
+
+(defn locked-rev
+  "Revision of flake input `input` in flake.lock."
+  [lock input]
+  (get-in (json/parse-string (slurp lock)) ["nodes" input "locked" "rev"]))
 
 (defn check! []
-  (let [{:keys [errors warnings]} (check {:root default-root :upstream-src (upstream-src)})]
+  (let [{:keys [errors warnings]} (check {:root default-root :upstream-src (upstream-src)})
+        pinned (locked-rev "flake.lock" "jank-imgui")
+        {:keys [base]} (read-units default-root)
+        errors (cond-> errors
+                 (not= pinned base)
+                 (conj (str "flake.lock pins jank-imgui " pinned " but upstream.edn base is " base)))]
     (doseq [w warnings] (println "warning:" w))
     (doseq [x errors] (println "error:" x))
     (when (seq errors) (System/exit 1))
@@ -210,6 +221,9 @@
         spec (or (units unit) (throw (ex-info "unknown unit" {:unit unit :units (keys units)})))
         repo (fs/parent (upstream-src))
         branch (str "cvlab/" (name unit))]
+    (when-not (fs/writable? repo)
+      (throw (ex-info "jank-imgui is the read-only pinned source; set JANK_IMGUI_SRC to a git checkout's src"
+                      {:repo (str repo)})))
     (when-not (str/blank? (git repo "status" "--porcelain"))
       (throw (ex-info "jank-imgui work tree is dirty; refusing" {:repo (str repo)})))
     (git repo "checkout" "-b" branch base)
