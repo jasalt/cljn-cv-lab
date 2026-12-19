@@ -23,6 +23,13 @@
     (try
       (let [[empty-v _] (draw [[:background "#101010"]])]
         (check "background alone draws a rectangle" (pos? empty-v))
+        (check "texture source has a pixel address" (pos? (texture/pixels frame)))
+        (check "texture stride is the row length in pixels" (= 64 (texture/stride frame)))
+        (let [released (cv/blank 2 2 0 0 0)]
+          (cv/release! released)
+          (check "released texture source is reported"
+                 (re-find #"released" (str (try (cv/native #(texture/pixels released) {:op :texture})
+                                                (catch cpp/jank.runtime.object_ref e (ex-message e)))))))
 
         ;; not the uploaded frame: no image command
         (reset! texture/state {:id nil :mat nil})

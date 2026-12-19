@@ -12,11 +12,17 @@
 
 ;; The address is valid while the handle is alive. update-texture! uploads
 ;; synchronously, so the pixels are not read after sync! returns.
-(cpp/raw "namespace cvlab_imgui {
-inline long long pixels(cv::Mat const &m) { return static_cast<long long>(reinterpret_cast<uintptr_t>(m.data)); }
-// Row length in pixels, for GL_UNPACK_ROW_LENGTH.
-inline int stride(cv::Mat const &m) { return static_cast<int>(m.step / m.elemSize()); }
-}")
+(defn pixels
+  "Address of the first pixel. Valid while the handle is alive."
+  [mat]
+  (let [m (cpp/cast cpp/cv.Mat mat)]
+    (cpp/unsafe-cast cpp/uintptr_t (.-data m))))
+
+(defn stride
+  "Row length in pixels, for GL_UNPACK_ROW_LENGTH."
+  [mat]
+  (let [m (cpp/cast cpp/cv.Mat mat)]
+    (cpp// (cpp/aget (.-step m) 0) (.elemSize m))))
 
 (defonce state
   ;; :id GL texture id or nil, :mat the handle last uploaded
@@ -32,9 +38,9 @@ inline int stride(cv::Mat const &m) { return static_cast<int>(m.step / m.elemSiz
   (let [{:keys [width height]} (cv/size mat)
         format (case (long (cv/channels mat)) 1 :gray 3 :bgr 4 :bgra
                      (throw (ex-info "unsupported frame" {:channels (cv/channels mat)})))
-        error (bx/update-texture! id (cv/native #(cpp/cvlab_imgui.pixels mat) {:op :texture})
+        error (bx/update-texture! id (cv/native #(pixels mat) {:op :texture})
                                   width height format
-                                  (cv/native #(cpp/cvlab_imgui.stride mat) {:op :texture}))]
+                                  (cv/native #(stride mat) {:op :texture}))]
     (when-not (zero? error)
       (throw (ex-info "texture upload failed" {:gl-error error})))))
 
