@@ -27,9 +27,9 @@ with the pipeline panel on the right.)
                                ├─ src/cvlab/canvas.jank         # paint widget: :image :text :polyline
                                ├─ src/cvlab/main.jank           # window, worker, snapshot
                                ├─ native/cvlab/mat_handle.hpp   # convert<cv::Mat> resource handle
-                               ├─ bench/cvlab/bench.jank        # ./run-bench: Mat vs QImage handles
+                               ├─ bench/cvlab/bench.jank        # bb bench: Mat vs QImage handles
                                ├─ test/cvlab/*_test.jank        # offscreen, no camera needed
-                               └─ scripts/env.sh                # flags; builds libcvlab.so
+                               └─ bb.edn                        # tasks; bb/cvlab/ holds build logic
 ```
 
 Only `opencv2/core.hpp` (for `cv::Mat`) is visible to ClojureNative; imgproc
@@ -42,10 +42,12 @@ Everything runs inside `devenv shell`. ClojureNative, Qt 6.11 and OpenCV 4.13
 come from one nixpkgs pin.
 
 ```sh
-devenv shell -- ./dev                  # JIT + nREPL (.nrepl-port), test pattern
-devenv shell -- ./dev --camera 0       # or --file clip.avi (loops)
-devenv shell -- ./run main             # AOT binary target/main (no nREPL)
-devenv shell -- ./run-tests            # offscreen AOT tests
+devenv shell -- bb dev                 # JIT + nREPL (.nrepl-port), test pattern
+devenv shell -- bb dev --camera 0      # or --file clip.avi (loops)
+devenv shell -- bb run main            # AOT binary target/main (no nREPL)
+devenv shell -- bb test                # offscreen AOT tests (or bb test panel-test)
+devenv shell -- bb test:bb             # build tooling tests
+devenv shell -- bb bench 100           # AOT benchmark
 ```
 
 From the REPL:
@@ -78,7 +80,7 @@ can `annotate`: the `:faces` op runs a Haar cascade (`cvlab.vision/detect-faces`
 inside `libcvlab.so`, on a copy shrunk to 320 px) and returns rects as plain
 maps, which the window turns into boxes and labels. It is off by default and is
 first in the list, so it looks at the unfiltered frame. Tick it in the panel.
-`scripts/fetch-fixtures.sh` downloads `lena.jpg` for `detect-test`; offline,
+`bb fixtures` downloads `lena.jpg` for `detect-test`; offline,
 that part is skipped.
 
 ## Mat handles and a benchmark
@@ -89,7 +91,7 @@ nothing converts between steps. Only the display (`mat_view` wraps the Mat's
 buffer without copying) and snapshots touch Qt types. The `image-*` ops on
 `QImage` handles remain as the baseline.
 
-`./run-bench` (AOT, 640×480 BGR, gray → blur 5 → canny, this VM, 400 frames):
+`bb bench` (AOT, 640×480 BGR, gray → blur 5 → canny, this VM, 400 frames):
 
 | | per frame |
 |---|---|
@@ -108,17 +110,17 @@ handles leak in any variant. Not compared with Python/PySide yet.
 
 - Don't name a namespace `cvlab.cv`: it becomes the C++ namespace `cvlab::cv`
   and hides `::cv::Mat` in generated code. The JIT tolerates it, AOT doesn't.
-- `build.sh` uses a module cache per target (`target/_cache/<name>`). A
+- `bb build <target>` uses a module cache per target (`target/_cache/<name>`). A
   shared cache made the second target's build fail in the JIT linker while
   it loaded `cljn_qt/resource.o`.
 - No camera in the sandbox. Tests cover the camera path only as the
   "camera not available" error.
-- `target/main` (from `./run main`) is the AOT binary. It links `libcvlab.so`
-  from the same directory, so run it through `./run` (which sets
+- `target/main` (from `bb run main`) is the AOT binary. It links `libcvlab.so`
+  from the same directory, so run it through `bb run` (which sets
   `LD_LIBRARY_PATH`) or set that yourself. It stays up until the window is
   closed; offscreen it runs until killed.
 - Not measured: startup time to first frame, or a comparison with an
-  equivalent Python/PySide script (plan open question 3). `./run-bench` covers
+  equivalent Python/PySide script (plan open question 3). `bb bench` covers
   per-frame cost only.
-- `./run-tests` takes about 3 minutes from a clean cache and runs six
+- `bb test` takes about 3 minutes from a clean cache and runs six
   tests: spike, pipeline, panel, window, canvas, detect. The benchmark is separate.

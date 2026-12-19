@@ -277,4 +277,11 @@ devenv scripts in the same commit.
 
 ## Implementation notes
 
-(Fill in while implementing.)
+Step 0: all six tests passed via both `./run-tests` (5m58s) and
+`devenv shell -- bb test` (3m24s). Different targets needed rebuilding,
+so these are not comparable clean-build timings. Warm `bb test qt`: 14.7s.
+`bb test:bb` passed, `bb bench 100` reported zero leaks, and offscreen
+`bb run main` and `bb dev` stayed up until stopped (dev wrote `.nrepl-port`).
+The runner uses GNU `timeout` as before, after building the binary. An
+interrupted AOT build reproduced the documented Delta32 error; removing
+only the affected target's cache allowed a fresh build.

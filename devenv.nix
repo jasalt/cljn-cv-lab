@@ -13,6 +13,7 @@ in
     pkgs.clang      # builds target/libcvlab.so against the same glibc as jank
     pkgs.gcc
     pkgs.pkg-config
+    pkgs.babashka
   ];
 
   env = {
@@ -25,13 +26,13 @@ in
   };
 
   scripts.dev.exec = ''
-    cd "$DEVENV_ROOT" && exec ./dev "$@"
+    cd "$DEVENV_ROOT" && exec bb dev "$@"
   '';
   scripts.test.exec = ''
-    cd "$DEVENV_ROOT" && exec ./run-tests "$@"
+    cd "$DEVENV_ROOT" && exec bb test "$@"
   '';
 
   enterTest = ''
-    test
+    bb test
   '';
 }

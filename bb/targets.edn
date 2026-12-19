@@ -1,0 +1,8 @@
+{"main"          {:ns cvlab.main          :flavour :qt}
+ "bench"         {:ns cvlab.bench         :flavour :qt}
+ "spike-test"    {:ns cvlab.spike-test    :flavour :qt :success "^spike opencv ops, sources and errors passed$"}
+ "pipeline-test" {:ns cvlab.pipeline-test :flavour :qt :success "^pipeline data, defmulti and release discipline passed$"}
+ "panel-test"    {:ns cvlab.panel-test    :flavour :qt :success "^panel controls and pipeline atom stay in sync$"}
+ "window-test"   {:ns cvlab.window-test   :flavour :qt :success "^window frames, live process, sources and errors passed$"}
+ "canvas-test"   {:ns cvlab.canvas-test   :flavour :qt :success "^canvas draws Mat frames with overlays from data$"}
+ "detect-test"   {:ns cvlab.detect-test   :flavour :qt :success "^face detection step, overlays and errors passed$"}}
