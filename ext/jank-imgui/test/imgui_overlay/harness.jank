@@ -96,6 +96,20 @@ namespace imgui_overlay::harness {
         [x1 y1] (ui/vec2-> (cpp/ImGui.GetItemRectMax))]
     [(/ (+ x0 x1) 2.0) (/ (+ y0 y1) 2.0)]))
 
+(defn last-color
+  "Packed color of the last vertex on the window draw list. Call inside the frame fn."
+  []
+  (let [buffer (.-VtxBuffer (cpp/* (cpp/ImGui.GetWindowDrawList)))
+        n (.-Size buffer)]
+    (when (pos? n) (long (.-col (cpp/aget (.-Data buffer) (dec n)))))))
+
+(defn clip-rect
+  "The window draw list's current clip rectangle as [x1 y1 x2 y2]. Call inside the frame fn."
+  []
+  (let [r (.GetClipRectMin (cpp/ImGui.GetWindowDrawList))
+        r2 (.GetClipRectMax (cpp/ImGui.GetWindowDrawList))]
+    (mapv double [(.-x r) (.-y r) (.-x r2) (.-y r2)])))
+
 (defn id-depth [] (int (cpp/imgui_overlay.harness.id_depth)))
 (defn disabled-depth [] (int (cpp/imgui_overlay.harness.disabled_depth)))
 

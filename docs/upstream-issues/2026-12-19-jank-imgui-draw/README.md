@@ -45,7 +45,7 @@ Additive: a new file, `src/imgui/draw.jank`, and one line in `bb.edn` to include
 
 ### Files
 
-`src/imgui/draw.jank` (new, 135 lines), `bb.edn` (+1 quickdoc path); regenerate `API.md` with `bb quickdoc`.
+`src/imgui/draw.jank` (new, about 100 lines, no `cpp/raw`), `bb.edn` (+1 quickdoc path); regenerate `API.md` with `bb quickdoc`.
 
 ## Tests
 
