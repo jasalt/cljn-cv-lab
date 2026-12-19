@@ -2,50 +2,77 @@
   description = "Development shell for cljn-cv-lab";
 
   inputs = {
-    jank.url = "git+https://github.com/clojurenative/clojurenative.git?rev=5756c34b441a5349dd72b195f1203588ba2bc859&submodules=1";
-    # Keep the JIT, native libraries and graphics driver on one glibc.
+    # Local sibling checkout on the llm-macos-fixes branch: carries the
+    # aarch64-darwin fixes (GC thread registration, AOT -l paths, LLVM pin).
+    jank.url = "git+file:../clojurenative?ref=llm-macos-fixes&submodules=1";
+    # Keep the JIT, native libraries and Qt on one C library.
     nixpkgs.follows = "jank/nixpkgs";
-    # Sources only (flake = false): their own flakes are not evaluated.
-    cljn-qt = { url = "github:jasalt/cljn-qt/8318b2c487aa0e99b0680a97ece5ffc4fc4c90c7"; flake = false; };
-    jank-imgui = { url = "github:kylc/jank-imgui/424e64152a3828e04c625c75ec8c597fd370245c"; flake = false; };
+    # Sources only (flake = false): local siblings, which carry the macOS
+    # fixes (framework flags, first-use registries).
+    cljn-qt = { url = "git+file:../cljn-qt"; flake = false; };
+    jank-imgui = { url = "git+file:../jank-imgui"; flake = false; };
     imgui = { url = "github:ocornut/imgui/d15966ff6cb48adacaae2f6d40230b4194d8ea70"; flake = false; };
   };
 
   outputs = { self, nixpkgs, jank, cljn-qt, jank-imgui, imgui }:
     let
-      system = "x86_64-linux";
-      pkgs = nixpkgs.legacyPackages.${system};
-      qt = pkgs.qt6;
-      plugins = qt.qtbase.qtPluginPrefix;
-      compiler = jank.packages.${system}.default;
-    in {
-      devShells.${system}.default = pkgs.mkShell {
-        packages = [
-          compiler
-          pkgs.babashka
-          pkgs.git
-          pkgs.pkg-config
-          pkgs.clang
-          pkgs.opencv
-          qt.qtbase
-          qt.qtwayland
-          pkgs.glfw
-          pkgs.libGL
-        ];
+      systems = [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" "x86_64-darwin" ];
+      forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f system);
+    in
+    {
+      devShells = forAllSystems (system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+          isLinux = pkgs.stdenv.hostPlatform.isLinux;
+          qt = pkgs.qt6;
+          plugins = qt.qtbase.qtPluginPrefix;
+          compiler = jank.packages.${system}.default;
+          qtLibdir = "${qt.qtbase}/lib";
+          # Qt on macOS recurses into its own include_next shims when the bare
+          # include dir is on -I; expose module Headers under their canonical
+          # names instead. jank honors the -I from JANK_EXTRA_FLAGS.
+          qtCompat = pkgs.runCommand "cvlab-qt-compat" { }
+            (pkgs.lib.concatMapStringsSep "\n"
+              (m: "mkdir -p $out/include && ln -sfn ${qtLibdir}/${m}.framework/Headers $out/include/${m}")
+              [ "QtCore" "QtGui" "QtWidgets" ]);
+        in
+        {
+          default = pkgs.mkShell {
+            packages = [
+              compiler
+              pkgs.babashka
+              pkgs.git
+              pkgs.pkg-config
+              pkgs.clang
+              pkgs.opencv
+              qt.qtbase
+              pkgs.glfw
+              # timeout(1) for the test harness on macOS.
+              pkgs.coreutils
+            ] ++ pkgs.lib.optionals isLinux [
+              qt.qtwayland
+              pkgs.libGL
+              pkgs.mesa
+            ];
 
-        JQT_NIX_ENV = "1";
-        JANK = "${compiler}/bin/jank";
-        CVLAB_MESA_LIB = "${pkgs.mesa}/lib";
-        CVLAB_CASCADES = "${pkgs.opencv}/share/opencv4/haarcascades";
-        QT_PLUGIN_PATH = "${qt.qtbase}/${plugins}:${qt.qtwayland}/${plugins}";
-        FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; };
-        CVLAB_IMGUI_SRC = "${imgui}";
+            JQT_NIX_ENV = "1";
+            JANK = "${compiler}/bin/jank";
+            CVLAB_CASCADES = "${pkgs.opencv}/share/opencv4/haarcascades";
+            QT_PLUGIN_PATH = "${qt.qtbase}/${plugins}"
+              + pkgs.lib.optionalString isLinux ":${qt.qtwayland}/${plugins}";
+            CVLAB_IMGUI_SRC = "${imgui}";
 
-        # Pinned sources unless the caller points at a local checkout.
-        shellHook = ''
-          export CLJN_QT_SRC="''${CLJN_QT_SRC:-${cljn-qt}/src}"
-          export JANK_IMGUI_SRC="''${JANK_IMGUI_SRC:-${jank-imgui}/src}"
-        '';
-      };
+            # Pinned sources unless the caller points at a local checkout.
+            shellHook = ''
+              export CLJN_QT_SRC="''${CLJN_QT_SRC:-${cljn-qt}/src}"
+              export JANK_IMGUI_SRC="''${JANK_IMGUI_SRC:-${jank-imgui}/src}"
+            '' + pkgs.lib.optionalString isLinux ''
+              export CVLAB_MESA_LIB="${pkgs.mesa}/lib"
+              export FONTCONFIG_FILE=${pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; }}
+            '' + pkgs.lib.optionalString (!isLinux) ''
+              export JANK_EXTRA_FLAGS="-I${qtCompat}/include -F${qtLibdir}"
+            '';
+          };
+        });
     };
 }
