@@ -44,6 +44,13 @@
       (check "throwing step rethrows"
              (re-find #"unknown op" (str (thrown #(p/run-pipeline frame [{:op :gray} {:op :blur :k 3} {:op :nope}])))))
       (check "throwing step leaks nothing" (= live (cv/live-count))))
+    (doseq [[arg f] [[:k #(cv/blur frame "x")]
+                     [:lo #(cv/canny frame nil 10)]
+                     [:width #(cv/open! {:kind :pattern :width "x"})]
+                     [:source #(cv/close! "x")]]]
+      (let [data (try (f) nil (catch cpp/jank.runtime.object_ref e (ex-data e)))]
+        (check (str "invalid argument: " arg) (= [:cv arg] [(:phase data) (:argument data)]))))
+    (check "invalid native arguments leak nothing" (= live0 (cv/live-count)))
     ;; the atom editors
     (reset! p/pipeline [{:id 0 :op :gray} {:id 1 :op :blur :k 5}])
     (p/add-step! :canny)

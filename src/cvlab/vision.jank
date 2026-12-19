@@ -9,16 +9,22 @@
   (:include "cvlab/mat_handle.hpp"))
 
 (defn native
-  "Call f, translating C++ exceptions (cv::Exception is a std::exception)
-   to ex-info. ClojureNative values pass through unchanged."
+  "Translate native and runtime errors to ex-info with :phase :cv.
+   Explicitly thrown ClojureNative values pass through unchanged."
   [f data]
   (errors/translate f (assoc data :phase :cv)))
+
+(defn- numeric! [arg value]
+  (when-not (number? value)
+    (throw (ex-info (str (name arg) " must be a number, got " (pr-str value))
+                    {:phase :cv :argument arg :value value})))
+  value)
 
 (defn version [] (str (cpp/cvlab.version)))
 
 (defn now-seconds [] (cpp/cvlab.now_seconds))
 
-(defn sleep-ms [ms] (cpp/cvlab.sleep_ms (cpp/cast cpp/int ms)) nil)
+(defn sleep-ms [ms] (cpp/cvlab.sleep_ms (cpp/cast cpp/int (numeric! :ms ms))) nil)
 
 (defn snapshot-path [dir]
   (native #(str (cpp/cvlab.snapshot_path (str dir))) {:op :snapshot-path :dir dir}))
@@ -33,16 +39,18 @@
    Throws ex-info if the source can't be opened."
   [{:keys [kind width height index path] :as spec}]
   (native #(case kind
-             :pattern (cpp/cvlab.open_pattern (cpp/cast cpp/int (or width 640))
-                                              (cpp/cast cpp/int (or height 480)))
-             :camera (cpp/cvlab.open_camera (cpp/cast cpp/int (or index 0)))
+             :pattern (cpp/cvlab.open_pattern (cpp/cast cpp/int (numeric! :width (or width 640)))
+                                              (cpp/cast cpp/int (numeric! :height (or height 480))))
+             :camera (cpp/cvlab.open_camera (cpp/cast cpp/int (numeric! :index (or index 0))))
              :file (cpp/cvlab.open_file (str path))
              (throw (ex-info (str "cvlab: unknown source kind " (pr-str kind)) {:spec spec})))
           {:spec spec}))
 
-(defn close! [id] (cpp/cvlab.close (cpp/cast cpp/long id)) nil)
+(defn close! [id]
+  (native #(cpp/cvlab.close (cpp/cast cpp/long (numeric! :source id))) {:op :close :source id})
+  nil)
 
-(defn open-count [] (cpp/cvlab.open_count))
+(defn open-count [] (native #(cpp/cvlab.open_count) {:op :open-count}))
 
 (defn live-count [] (cpp/cvlab.live_count))
 
@@ -51,7 +59,7 @@
 (defn grab
   "The next frame of source id as a Mat handle."
   [id]
-  (native #(cpp/cvlab.grab_mat (cpp/cast cpp/long id)) {:source id}))
+  (native #(cpp/cvlab.grab_mat (cpp/cast cpp/long (numeric! :source id))) {:source id}))
 
 ;; ---- handles -----------------------------------------------------------------------
 
@@ -76,7 +84,8 @@
 (defn pixel
   "Colour at x, y as \"#rrggbb\" (a gray frame gives equal channels)."
   [m x y]
-  (native #(str (cpp/cvlab.mat_pixel m (cpp/cast cpp/int x) (cpp/cast cpp/int y))) {:op :pixel}))
+  (native #(str (cpp/cvlab.mat_pixel m (cpp/cast cpp/int (numeric! :x x))
+                                       (cpp/cast cpp/int (numeric! :y y)))) {:op :pixel}))
 
 (defn save!
   "Write m to path (format from the extension). Returns true on success."
@@ -87,12 +96,13 @@
 
 (defn gray [m] (native #(cpp/cvlab.mat_gray m) {:op :gray}))
 
-(defn blur [m k] (native #(cpp/cvlab.mat_blur m (cpp/cast cpp/int k)) {:op :blur}))
+(defn blur [m k] (native #(cpp/cvlab.mat_blur m (cpp/cast cpp/int (numeric! :k k))) {:op :blur}))
 
 (defn canny [m lo hi]
-  (native #(cpp/cvlab.mat_canny m (cpp/cast cpp/double lo) (cpp/cast cpp/double hi)) {:op :canny}))
+  (native #(cpp/cvlab.mat_canny m (cpp/cast cpp/double (numeric! :lo lo))
+                               (cpp/cast cpp/double (numeric! :hi hi))) {:op :canny}))
 
-(defn threshold [m t] (native #(cpp/cvlab.mat_threshold m (cpp/cast cpp/double t)) {:op :threshold}))
+(defn threshold [m t] (native #(cpp/cvlab.mat_threshold m (cpp/cast cpp/double (numeric! :t t))) {:op :threshold}))
 
 ;; ---- detection -----------------------------------------------------------------------
 
@@ -111,7 +121,7 @@
   ([m {:keys [cascade min-neighbors] :or {cascade face-cascade min-neighbors 3}}]
    (native
     #(let [path (if (re-find #"/" cascade) cascade (cascade-path cascade))
-           rects (cpp/cvlab.detect_faces m path (cpp/cast cpp/int min-neighbors))
+           rects (cpp/cvlab.detect_faces m path (cpp/cast cpp/int (numeric! :min-neighbors min-neighbors)))
            at (fn [i j] (cpp/cvlab.mat_int rects (cpp/cast cpp/int i) (cpp/cast cpp/int j)))]
        (try
          (vec (for [i (range (cpp/cvlab.mat_rows rects))]
@@ -122,13 +132,18 @@
 (defn blank
   "A solid-colour BGR frame (r g b are 0-255)."
   [width height r g b]
-  (native #(cpp/cvlab.mat_solid (cpp/cast cpp/int width) (cpp/cast cpp/int height)
-                                (cpp/cast cpp/int r) (cpp/cast cpp/int g) (cpp/cast cpp/int b))
+  (native #(cpp/cvlab.mat_solid (cpp/cast cpp/int (numeric! :width width))
+                                (cpp/cast cpp/int (numeric! :height height))
+                                (cpp/cast cpp/int (numeric! :r r))
+                                (cpp/cast cpp/int (numeric! :g g))
+                                (cpp/cast cpp/int (numeric! :b b)))
           {:op :blank}))
 
 (defn write-test-video!
   "Write an MJPEG .avi of test-pattern frames. Returns true on success."
   [path {:keys [width height frames fps] :or {width 320 height 240 frames 30 fps 30}}]
-  (native #(cpp/cvlab.write_test_video (str path) (cpp/cast cpp/int width) (cpp/cast cpp/int height)
-                                       (cpp/cast cpp/int frames) (cpp/cast cpp/double fps))
+  (native #(cpp/cvlab.write_test_video (str path) (cpp/cast cpp/int (numeric! :width width))
+                                       (cpp/cast cpp/int (numeric! :height height))
+                                       (cpp/cast cpp/int (numeric! :frames frames))
+                                       (cpp/cast cpp/double (numeric! :fps fps)))
           {:path path}))
