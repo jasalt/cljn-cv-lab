@@ -11,9 +11,13 @@
   bench    (apply jank/run! "bench" *command-line-args*)
   fixtures (cvlab.fixtures/fetch!)
   check:boundary (checks/boundary!)
+  overlay:check {:requires ([cvlab.overlay :as overlay]) :task (overlay/check!)}
+  overlay:status {:requires ([cvlab.overlay :as overlay]) :task (overlay/status!)}
+  overlay:branch {:requires ([cvlab.overlay :as overlay]) :task (overlay/branch! (first *command-line-args*))}
+  overlay:test {:requires ([cvlab.overlay :as overlay]) :task (overlay/test!)}
   test     (do (checks/boundary!) (tests/suite! *command-line-args*))
-  test:bb  {:requires ([cvlab.env-test] [clojure.test :as t])
-            :task (when-not (t/successful? (t/run-tests 'cvlab.env-test))
+  test:bb  {:requires ([cvlab.env-test] [cvlab.overlay-test] [clojure.test :as t])
+            :task (when-not (t/successful? (t/run-tests 'cvlab.env-test 'cvlab.overlay-test))
                     (System/exit 1))}
   clean    (doseq [path (fs/glob "target" "*")
                    :when (or (= ["--all"] *command-line-args*)

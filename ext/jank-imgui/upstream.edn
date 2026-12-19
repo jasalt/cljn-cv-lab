@@ -1,0 +1,24 @@
+;; Units of work staged here for kylc/jank-imgui. See docs/adr/2026-12-19-jank-imgui-local-overlay.md.
+;;
+;; Staged forms are found by scanning src/imgui/staging/**: each top-level form
+;; carries ^{:upstream/unit :<unit>} (cpp/raw blocks use a ";; unit: <unit>"
+;; comment line). The upstream file is the staged path without "staging/".
+;; :replaces lists upstream vars the unit redefines as a backward-compatible
+;; superset; every other staged var must be new.
+;; :status is :staged, :drafted, :submitted (add :pr) or :merged (add :commit).
+{:repo "https://github.com/kylc/jank-imgui"
+ :base "424e64152a3828e04c625c75ec8c597fd370245c"
+ :units
+ {:on-change    {:title    "Inputs: optional :on-change callback; slider-int and slider-float"
+                 :replaces [checkbox radio-button input-text input-text-multiline]
+                 :status   :staged}
+  :scopes       {:title  "with-id and with-disabled scopes that unwind on exceptions"
+                 :status :staged}
+  :combo        {:title  "combo over {:text :value} items"
+                 :status :staged}
+  :draw         {:title    "imgui.draw: window draw-list primitives"
+                 :files    ["src/imgui/draw.jank"]
+                 :quickdoc ["src/imgui/draw.jank"]
+                 :status   :staged}
+  :texture-wake {:title  "OpenGL2 backend: textures and cross-thread wake!"
+                 :status :staged}}}

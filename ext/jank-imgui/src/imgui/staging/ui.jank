@@ -40,15 +40,19 @@
         picked  (atom value)]
     (ui/with-combo {:label label :preview-value (or (:text current) "")}
       (doseq [[i {:keys [text] v :value}] (map-indexed vector items)]
-        (ui/with-scope {:id (str i)}
-          (when (ui/selectable text (= v value))
+        (cpp/ImGui.PushID (int i))
+        (try
+          (when (cpp/ImGui.Selectable (.c_str (cpp/cast std.string text)) (= v value))
             (reset! picked v)
             (when on-change
-              (on-change v))))))
+              (on-change v)))
+          (finally
+            (cpp/ImGui.PopID)))))
     @picked))
 
 ;; - Widgets: regular sliders --------------------------------------------
 
+;; unit: on-change
 (cpp/raw "
 namespace imgui::ui {
   inline int slider_int(jtl::immutable_string const &label, int v, int lo, int hi,
