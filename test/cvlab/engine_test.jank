@@ -82,7 +82,8 @@
       (try
         (engine/start! ctx {:kind :file :path "target/missing-retry-video.avi"})
         (until "retries" #(>= (:generation @(:state ctx)) 4))
-        (check "retry reported" (re-find #"retry \d+ in" (or (:error @(:state ctx)) "")))
+        ;; :error is nil for an instant while a worker restarts, so wait for it.
+        (until "retry reported" #(re-find #"retry \d+ in" (or (:error @(:state ctx)) "")))
         (engine/cancel! ctx)
         (until "settled" #(zero? (:active @(:state ctx))))
         (let [g (:generation @(:state ctx))]
