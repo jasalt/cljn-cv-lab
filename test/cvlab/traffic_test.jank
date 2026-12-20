@@ -1,6 +1,6 @@
 (ns cvlab.traffic-test
   (:include "cstdlib")
-  (:require [cvlab.engine :as engine] [cvlab.traffic :as traffic] [cvlab.fusion :as fusion] [cvlab.vision :as cv]))
+  (:require [cvlab.engine :as engine] [cvlab.traffic :as traffic] [cvlab.fusion :as fusion] [cvlab.replay :as replay] [cvlab.vision :as cv]))
 
 (defn check [v] (when-not v (throw (ex-info "traffic assertion failed" {}))))
 (def zone [[0 0] [1 0] [1 1] [0 1]])
@@ -74,6 +74,20 @@
         (finally (engine/shutdown! ctx)))
       (check (zero? (cv/open-count)))
       (check (= base (cv/live-count))))
+    ;; Recorded FNN detections (fixture-1, night, every 3rd frame, no detector
+    ;; needed) replay to the same counts and timeline.
+    (let [xs (replay/observations "test/fixtures/fnn-night-60.edn")
+          ;; One car drives down the left lane from y 0.21 to 0.29 (1.9-2.9 s);
+          ;; a second stops short at 0.24, so this gate sees exactly one crossing.
+          cfg {:gate [[0.0 0.255] [1.0 0.255]]}
+          s (replay/summary xs cfg)]
+      (check (= 1 (reduce + (vals (:totals s)))))
+      (check (= [:car] (map first (keys (:totals s)))))
+      (check (= 60 (:frames s)))
+      (check (= 5900 (:span-ms s)))
+      (check (= {:person 9 :car 48} (:objects s)))
+      (check (= s (replay/summary (map #(read-string (pr-str %)) xs) cfg)))
+      (check (apply < (map :acquired-ms xs))))
     ;; A hung resolver fails within its deadline instead of pinning the worker.
     (spit "target/hang-yt-dlp" "#!/bin/sh\nexec sleep 30\n")
     (check (zero? (cpp/system "chmod 755 target/hang-yt-dlp")))

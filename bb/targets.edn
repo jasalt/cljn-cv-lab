@@ -8,6 +8,7 @@
  "qt.main"          {:ns cvlab.qt.main          :flavour :qt}
  "traffic-test" {:ns cvlab.traffic-test :flavour :core :success "^traffic passed$"}
  "traffic.main" {:ns cvlab.qt.traffic :flavour :qt}
+ "replay.main" {:ns cvlab.replay :flavour :core}
  "qt.traffic-test" {:ns cvlab.qt.traffic-test :flavour :qt :success "^traffic window passed$"}
  "bench"         {:ns cvlab.bench         :flavour :qt}
  "qt.spike-test"    {:ns cvlab.qt.spike-test    :flavour :qt :success "^spike opencv ops, sources and errors passed$"}

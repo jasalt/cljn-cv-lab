@@ -1,0 +1,50 @@
+(ns cvlab.replay
+  "Offline replay. `observe!` runs a camera's traffic processor over a
+   recorded video, stamped by media time instead of CPU speed, and appends
+   one EDN observation per line. `summary` reduces such a file through
+   traffic/advance, so counts can be checked without video or a detector.
+
+   bb run replay.main traffic.edn fnn target/recordings/x/fnn.ts out.edn [stride] [limit]"
+  (:require [clojure.string :as str] [cvlab.traffic :as traffic] [cvlab.vision :as cv]))
+
+(defn observations [path]
+  (mapv read-string (remove str/blank? (str/split-lines (slurp path)))))
+
+(defn summary
+  "Final local counts after replaying observations with camera config."
+  [observations config]
+  (let [state (reduce #(traffic/advance %1 %2 config) {} observations)
+        times (map :acquired-ms observations)]
+    {:frames (count observations)
+     :span-ms (if (seq times) (- (apply max times) (apply min times)) 0)
+     :totals (:totals state)
+     :objects (frequencies (mapcat #(map :class (:objects %)) observations))}))
+
+(defn observe!
+  "Process every stride-th frame of video (at most limit processed frames)
+   with camera config; record to out. Stops when the file wraps around."
+  [camera config video out {:keys [stride limit] :or {stride 3 limit 100000}}]
+  (spit out "")
+  (let [src (cv/open! {:kind :file :path video})
+        process (traffic/processor camera (assoc config :record out) (atom {}) 1)]
+    (try
+      (loop [n 0 done 0 last-ms -1.0]
+        (when (< done limit)
+          (let [m (cv/grab src) ms (cv/position-ms src)]
+            (if (< ms last-ms)
+              (cv/release! m)
+              (do
+                (if (zero? (mod n stride))
+                  (try (process m {:generation 1 :frame-id n :acquired-ms (long ms) :source-ms ms})
+                       (finally (cv/release! m)))
+                  (cv/release! m))
+                (recur (inc n) (if (zero? (mod n stride)) (inc done) done) ms))))))
+      (finally (cv/close! src)))
+    (observations out)))
+
+(defn -main [& [config-path camera video out stride limit]]
+  (let [camera (keyword camera)
+        config (get (read-string (slurp config-path)) camera)
+        xs (observe! camera config video out
+                     (cond-> {} stride (assoc :stride (parse-long stride)) limit (assoc :limit (parse-long limit))))]
+    (prn (summary xs config))))

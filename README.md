@@ -103,6 +103,13 @@ To record both feeds at once for measurement (needs yt-dlp and ffmpeg), run
 files with wall-clock start and stop, resolution and media start, under
 `target/recordings/<timestamp>/`. Recordings stay local.
 
+To replay a recording through one camera's detector, masks and tracker, run
+`bb run replay.main traffic.edn fnn target/recordings/<timestamp>/fnn.ts out.edn 3`.
+It processes every third frame and stamps each one with media time, not CPU
+speed. It writes one EDN observation per line and prints the counts.
+`cvlab.replay/summary` recomputes the counts from that file without video or
+a detector. `test/fixtures/fnn-night-60.edn` is a small committed example.
+
 ### YouTube source
 
 Pick *Youtube video / livestream* in the source combo, paste a URL into the
