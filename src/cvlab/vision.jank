@@ -109,6 +109,11 @@
   [m path]
   (native #(cpp/cvlab.mat_save m (str path)) {:op :save :path path}))
 
+(defn read-image
+  "Read an image file as a new BGR Mat handle (the caller releases it)."
+  [path]
+  (native #(cpp/cvlab.mat_load (str path)) {:op :load :path path}))
+
 ;; ---- ops: Mat in, new Mat out (the input is not released) -----------------------------
 
 (defn gray [m] (native #(cpp/cvlab.mat_gray m) {:op :gray}))

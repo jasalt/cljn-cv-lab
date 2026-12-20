@@ -41,6 +41,7 @@ namespace cvlab
   int mat_height(cv::Mat const &m);
   int mat_channels(cv::Mat const &m);
   bool mat_save(cv::Mat const &m, std::string const &path); // format from the extension
+  cv::Mat mat_load(std::string const &path); // BGR; throws when unreadable
   std::string mat_pixel(cv::Mat const &m, int x, int y);    // "#rrggbb"
 
   // ---- detection -----------------------------------------------------------------

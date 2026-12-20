@@ -521,6 +521,16 @@ namespace cvlab
 
   bool mat_save(cv::Mat const &m, std::string const &path) { return cv::imwrite(path, m); }
 
+  cv::Mat mat_load(std::string const &path)
+  {
+    auto m{ cv::imread(path, cv::IMREAD_COLOR) };
+    if(m.empty())
+    {
+      throw std::runtime_error{ "cvlab: can't read image " + path };
+    }
+    return m;
+  }
+
   std::string mat_pixel(cv::Mat const &m, int x, int y)
   {
     if(x < 0 || y < 0 || x >= m.cols || y >= m.rows)
