@@ -1,344 +1,69 @@
-# cljn-cv-lab — Multi-camera scene analysis
+# Shibuya traffic demo — dual-camera implementation plan
 
-## 1. Objective
+Build a **separate Qt executable**, `traffic.main` (`cvlab.qt.traffic`), not a mode of the existing OpenCV lab. Keep `qt.main`, its release bundle, REPL hooks and `imgui.main` functional. Upgrade shared callers when an API changes; no new ImGui traffic UI. Register the new executable and offscreen test in `bb/targets.edn` with `:flavour :qt`. Keep analysis toolkit-free (`bb check:boundary`).
 
-Extend [cljn-cv-lab](https://github.com/jasalt/cljn-cv-lab/) from a single-camera OpenCV processing pipeline into a multi-camera scene analyzer capable of producing a unified representation of Shibuya Crossing from independently streamed, unsynchronized video feeds.
+## Inputs and constraints
 
+[FNN — elevated primary](https://www.youtube.com/watch?v=dfVK7ld38Ys)
 
-Camera 1 (side view) https://www.youtube.com/watch?v=5B4LmH4JbnY:
-![Camera 1](./img/multicam-annnewsch-20s.jpg)
+![FNN](img/multicam-fnn-0s.jpg)
 
-Camera 2 (top view) https://www.youtube.com/watch?v=dfVK7ld38Ys:
-![Camera 2](./img/multicam-fnn-0s.jpg)
+[ANN — street-level secondary](https://www.youtube.com/watch?v=5B4LmH4JbnY)
 
-Cameras may pan/zoom at times, screenshots are from the live feed. Camera 1 includes better audio feed (unused for now).
+![ANN](img/multicam-annnewsch-20s.jpg)
 
-Target capabilities:
+FNN sees the crosswalks and approaches. ANN shows vehicle sides but people and vehicles hide one another's ground contact points. The white advertising truck is a candidate common event, not proof of a fixed delay. Rain, umbrellas, reflections, camera movement and broadcast graphics are normal inputs. Neither feed has a clock. Ignore the FNN lower-right logo, ANN lower-right logo and ANN upper-left LIVE banner using normalized per-camera polygons in `traffic.edn`. Reject detections whose centers fall inside a mask before tracking, counting or synchronization. Recheck masks after broadcast layout changes.
 
-- Concurrent processing of multiple video sources.
-- Automatic estimation and compensation of fluctuating stream delays.
-- Common bird's-eye representation of the intersection.
-- Cross-camera object matching and classification.
-- Current and cumulative pedestrian and vehicle statistics by type, direction and route.
-- Live provisional statistics and delayed, cross-camera-verified statistics.
+## Implementation order and acceptance criteria
 
-Retain the existing **ClojureNative (jank) + native OpenCV + YOLOv4-tiny + interchangeable Qt/ImGui** architecture.
+### 0 — Measure before promising counts
 
-## 2. Architecture
+Record several minutes of both feeds concurrently with yt-dlp/FFmpeg. Save each recording's actual start time, resolution and media time origin. Keep video local. Annotate at least one full traffic cycle per view; include a crowded crossing and challenging weather. Compare YOLOv4-tiny at several input widths for recall, false positives and crossing-count error by class and region. Measure processed FPS, frame age and memory with both feeds active, not just displayed FPS.
 
-```text
-     FNN stream                         ANN stream
-     Elevated view                      Street-level view
-          │                                    │
-     Source worker                        Source worker
-          │                                    │
-     YOLOv4-tiny                          YOLOv4-tiny
-          │                                    │
-     Local tracker                        Local tracker
-          │                                    │
-     Observation buffer                   Observation buffer
-          │                                    │
-          └────────────────┬───────────────────┘
-                           │
-                  Temporal synchronization
-                           │
-                  Ground-plane projection
-                           │
-                  Cross-camera association
-                           │
-                    Global scene state
-                           │
-             ┌─────────────┼─────────────┐
-             │             │             │
-          Analytics    Visualization   Persistence
-             │             │             │
-          Counters     Qt / ImGui     EDN / SQLite
-```
+Keep YOLO replaceable. If crowd recall or track continuity is poor, report zone occupancy and directional flow estimates, not unique pedestrian totals. A screenshot cannot establish accuracy. Preserve timestamped detection fixtures from the first run for deterministic regression tests.
 
-The fundamental architectural change is to separate **frame processing**, **observation processing** and **scene analysis**.
+### 1 — Independent contexts and a bounded live path
 
-Video frames remain camera-local. Timestamped observations become the interface between individual cameras and the shared scene analyzer.
-
-## 3. Integration with existing codebase
-
-The current repository already provides suitable foundations: native `cv::Mat` handles, a configurable pipeline, worker-based frame processing, structured object detections and GUI-independent scene rendering.
-
-### Proposed namespace layout
-
-| Namespace | Responsibility | Change |
-|---|---|---|
-| `cvlab.vision` | OpenCV bindings, YOLO detection, geometric transformations | Extend |
-| `cvlab.pipeline` | Configurable per-camera processing pipeline | Extend |
-| `cvlab.engine` | Camera worker lifecycle and frame delivery | Generalize |
-| `cvlab.tracking` | Local object IDs, trajectories, velocity | New |
-| `cvlab.history` | Bounded timestamped observation buffers | New |
-| `cvlab.sync` | Stream delay estimation and temporal alignment | New |
-| `cvlab.calibration` | Homographies, reference points, camera coverage | New |
-| `cvlab.fusion` | Cross-camera association and global tracks | New |
-| `cvlab.analytics` | Counting gates, zones, routes, statistics | New |
-| `cvlab.world` | Unified intersection state | New |
-| `cvlab.scene` | Camera overlays and bird's-eye rendering data | Extend |
-| `cvlab.view-model` | Camera status, analysis controls and statistics | Extend |
-| `cvlab.qt.*` / `cvlab.imgui.*` | Multi-camera presentation | Extend |
-
-Keep computationally expensive OpenCV operations in `native/cvlab/`. Keep orchestration, configuration, state transitions and analytics in jank.
-
-Preserve the existing GUI-independent core and `bb check:boundary` constraint.
-
-## 4. Core data model
-
-Use ordinary Clojure data structures for observations and scene state. Avoid passing native image handles through the analysis layer.
-
-### Camera observation
-
-```clojure
-{:camera       :fnn
- :timestamp-ms 1780000020123
- :frame-id     1842
- :objects
- [{:local-id   42
-   :class      :truck
-   :confidence 0.94
-   :bbox       [678 310 184 173]
-   :anchor     [770 483]
-   :velocity   [12.4 8.2]}]}
-```
-
-### Global scene object
-
-```clojure
-{:id          1024
- :class       :truck
- :position    [32.4 18.6]   ;; ground-plane meters
- :velocity    [7.2 4.1]     ;; meters/second
- :sources     {:fnn 42 :ann 156}
- :status      :confirmed
- :first-seen  1780000012000
- :last-seen   1780000020123}
-```
-
-### Scene configuration
-
-```clojure
-{:cameras
- {:fnn {:role :primary
-        :source "..."
-        :calibration "fnn.edn"}
-
-  :ann {:role :secondary
-        :source "..."
-        :calibration "ann.edn"
-        :initial-delay-ms 20000}}
-
- :sync {:history-ms 90000
-        :search-ms [10000 30000]
-        :update-ms 5000}
-
- :gates
- [{:id :central-crosswalk
-   :line [[20 15] [20 25]]
-   :classes #{:person}}
-
-  {:id :north-road
-   :line [[10 5] [25 5]]
-   :classes #{:car :bus :truck :motorcycle}}]}
-```
-
-Store camera-specific calibration separately from shared physical scene configuration.
-
-## 5. Key architectural decisions
-
-### 5.1 Independent camera workers
-
-Generalize the existing single-worker `cvlab.engine` into multiple independently managed camera contexts.
-
-Each camera owns:
-
-- Video source and worker lifecycle.
-- Pipeline configuration and detector state.
-- Latest display frame.
-- Local tracker state.
-- Timestamped observation history.
-- FPS, latency and connection status.
-
-A stalled or disconnected camera must not block other cameras or the UI. Ensure native DNN instances are independently owned or inference is explicitly serialized.
-
-### 5.2 Observation-based synchronization
-
-Maintain a rolling 60–120-second history of detection metadata rather than uncompressed video frames.
-
-Estimate stream offsets using a combination of:
-
-1. Traffic-light state transitions.
-2. Cross-correlation of traffic activity in corresponding physical regions.
-3. Distinctive vehicle trajectories for fine alignment.
+`engine/make` owns state, worker generation, pipeline, process hook, display slot, current frame, FPS window and coalesced wake-up. Preserve the default context and existing arities for lab clients. Amend the [engine ADR](adr/2026-12-19-frame-engine.md) with the ownership changes.
 
 ```text
-FNN observation time:   12:00:00.000
-ANN observation time:   12:00:20.350
-Estimated offset:             20.350 s
+per live source: continuously read → latest raw frame → inference → local observations
+                                                            └→ latest display frame → Qt
+per camera: bounded observation history → alignment → delayed vehicle matches
 ```
 
-Use source timestamps where reliable; otherwise timestamp frames at acquisition using a common monotonic clock. Maintain offset confidence and re-estimate following reconnects or discontinuities.
+Only live inputs opt into continuous capture. Drop superseded raw frames **before** inference as well as display frames after inference. Keep looped files and synthetic inputs paced. Release each displaced Mat once; never put native handles in observation history. A stalled reader must not block another source or Qt. Test independent start, failure, reconnect, cancellation and shutdown with slow processing and handle/source counts. Bound resolver and backend waits before unattended use.
 
-### 5.3 Shared ground-plane coordinates
+Stamp each successful read before inference with camera, generation, frame ID, common monotonic acquisition milliseconds and optional `CAP_PROP_POS_MSEC`. Media time is diagnostic unless monotonic and mapped to a common origin; never compare independent stream positions directly. For replay use recorded timestamps, not CPU speed. Invalidate prior history, tracks and sync on reconnect, timestamp reset or discontinuity. Re-resolve expired URLs; manual reconnect first, bounded automatic retry later.
 
-Manually calibrate each fixed camera against a common overhead reference map using corresponding street-level landmarks.
+**Inference decision:** start with the existing mutex-protected network per model directory. Separate networks permit concurrent forward passes but duplicate weights and working buffers, increase startup time and can oversubscribe CPU threads or GPU memory. Benchmark on the target machine before changing ownership. If serialization causes unacceptable frame age, compare one network per camera with controlled thread counts. Do not copy a `cv::dnn::Net` and assume independent state.
 
-Use OpenCV:
+### 2 — Useful FNN analytics before fusion
 
-- `cv::findHomography`
-- `cv::perspectiveTransform`
-- `cv::warpPerspective` for optional visualization
+Extend `pipeline/run` to return `:objects` alongside `:frame` and `:shapes` from the same detector pass. Preserve class, confidence and pixel bounds. `cvlab.traffic` owns worker-side tracking, bounded history and counting; `cvlab.scene` remains drawing commands only. Run analytics before display drops. Append one observation per EDN line to a distinct optional `:record` path per camera. Replay by reducing `traffic/advance` over the parsed observations. No SQLite or separate world/history service.
 
-Project object ground-contact estimates into common map coordinates.
+Use normalized centers for class-gated nearest-neighbor association with elapsed-time velocity prediction, one match per detection and expiry after gaps. Use bottom-center anchors for ground geometry. Count current polygon occupancy separately from cumulative directed finite-line crossings. Count once per local track per gate; test jitter, reversal, gaps and ID changes against annotations. Add SORT/ByteTrack only if measured errors justify it.
 
-```text
-FNN pixel coordinates ── H₁ ──┐
-                               ├── World coordinates (x, y)
-ANN pixel coordinates ── H₂ ──┘
-```
+Start with two Qt canvases, status lines, reconnect controls and overlays for tracks, gates and masks. Share `qt.canvas`, `view-model/frame-scene` and `scene/fit`; use `:polyline` and `:text` for a later projected view. Defer dashboards, tabs and calibration widgets until the analysis is credible.
 
-Define counting gates, pedestrian crossings, traffic lanes and regions of interest once in world coordinates rather than separately per camera.
+### 3 — One spatial transform, with a validity check
 
-### 5.4 Cross-camera fusion
+Use the **FNN image as the reference plane**, not a metric map. Save a clean reference image per camera (`:reference`) at processing resolution. Supply top-level `:pairs` as `[ann-x ann-y fnn-x fnn-y]` rows in those pixels. Use at least four spread-out non-collinear road landmarks, preferably more, reserving independent points for validation. Start with configuration files; for interactive selection invert `scene/fit` and reject clicks in letterboxing.
 
-Associate temporally aligned observations using a weighted matching cost:
+Fit ANN → FNN using native `findHomography` with RANSAC and return nine doubles. Apply the matrix in jank (`cvlab.fusion`); reject invalid denominators. Draw gates in FNN, not separately calibrated world coordinates. Only add FNN → map if physical distances are needed. Do not report pixels as metres.
 
-```text
-cost = position difference
-     + velocity difference
-     + heading difference
-     + classification disagreement
-     + optional appearance difference
-```
+Periodically compare each view to its own reference using ORB and RANSAC. Insufficient inliers, changed dimensions or excessive displacement mean uncalibrated: stop fusion, signal the problem and require a valid reference before resuming. Invalidate affected history and suspend location-dependent counts when the view changes. Consider automatic re-anchoring only after testing real pans and zooms. Verify held-out projection errors are smaller than the association gate across the usable overlap.
 
-Use gated one-to-one assignment, initially based on geometry and motion, with persistent global IDs across time.
+### 4 — One delayed timeline
 
-Prefer:
+Start with `:offset-ms 20000`: ANN arrives later, so subtract the offset from ANN acquisition time. Buffer 90 seconds of metadata, not frames. Keep live local counts independent. Analyze at the latest mutually available time; never add delayed matches back into local counters.
 
-- **FNN** for ground position, trajectory and pedestrian coverage.
-- **ANN** for vehicle classification and complementary visibility.
+For automatic mode omit the manual offset and configure corresponding physical zones in both cameras. Cross-correlate per-second mean counts within 10–30 seconds, narrower than a traffic cycle. Exclude missing bins; reject flat, sparse or ambiguous peaks. Show offset and lock quality. Recheck after drift and reconnect. Test injected delays, missing data and repeated cycles. A one-second estimate is coarse: at 10 m/s even 100 ms means 1 m of motion. Validate against distinctive vehicles before treating pairs as verified; add trajectory or signal refinement only if needed. No clock OCR.
 
-For dense pedestrian crowds, use region-based occupancy and directional flow estimates rather than requiring reliable individual cross-camera matching.
+### 5 — Stop at buses and trucks until validated
 
-### 5.5 Provisional and confirmed timelines
+Gate one-to-one candidates by class, aligned time and projected distance. Prefer FNN position and ANN classification evidence. A matched pair is not a new crossing. Measure precision, missed matches and duplicate events against hand-labeled pairs; reject stale, uncalibrated or uncertain inputs. Do not promote candidate matches to persistent global IDs or verified statistics without measured accuracy. Defer ordinary vehicles, route inference, appearance models, historical aggregates and advanced crowd analysis until justified.
 
-Maintain two representations of scene state:
+## Validation
 
-| Timeline | Purpose |
-|---|---|
-| Live | Latest primary-camera observations and provisional statistics |
-| Confirmed | Temporally aligned, fused multi-camera observations |
-
-Late observations update historical records instead of incrementing counters again. When synchronization confidence is insufficient, continue single-camera analysis rather than forcing unreliable matches.
-
----
-
-## 6. Phased implementation plan
-
-### Phase 1 — Single-camera tracking and analytics
-
-Build on existing YOLOv4-tiny detections.
-
-- Introduce persistent local tracking IDs using centroid/IoU matching, later SORT or ByteTrack.
-- Maintain position history, velocity and direction.
-- Implement configurable polygon zones and directional counting gates.
-- Separate current occupancy from cumulative crossing events.
-
-**Deliverable:** Single-camera pedestrian and vehicle counter with trajectories and directional statistics.
-
-### Phase 2 — Multi-source engine
-
-- Refactor engine singleton state into per-camera contexts.
-- Support independent pipelines and concurrent source workers.
-- Add side-by-side camera views.
-- Implement bounded observation histories.
-- Record and replay timestamped detections for deterministic development.
-
-**Deliverable:** Two independently operating video analyzers within one application.
-
-### Phase 3 — Spatial calibration
-
-- Implement interactive reference-point selection.
-- Persist camera calibration as EDN.
-- Add native OpenCV homography operations.
-- Render projected detections on a shared bird's-eye canvas.
-- Visualize calibration error and camera coverage.
-
-**Deliverable:** Both camera feeds projected onto the same intersection map.
-
-### Phase 4 — Temporal synchronization
-
-- Introduce manually configurable stream offsets.
-- Implement automatic traffic-activity cross-correlation.
-- Refine offsets using corresponding vehicle movements and signal transitions.
-- Display estimated delay, confidence and synchronization status.
-- Handle drift, buffering and reconnects.
-
-**Deliverable:** Automatically time-aligned observations from independently delayed streams.
-
-### Phase 5 — Multi-camera object fusion
-
-- Associate projected vehicle trajectories across cameras.
-- Introduce persistent global object IDs.
-- Fuse position and classification estimates.
-- Suppress duplicate counting.
-- Implement provisional and confirmed scene timelines.
-
-Start with buses and trucks, then ordinary vehicles and bicycles.
-
-**Deliverable:** Unified vehicle representation with cross-camera-verified statistics.
-
-### Phase 6 — Full scene analytics
-
-- Add intersection entry/exit and turning-route recognition.
-- Implement pedestrian density and directional flow estimation.
-- Introduce traffic-light phase and crossing-cycle analysis.
-- Persist historical events and aggregate statistics.
-- Add detector alternatives and optional appearance-based matching.
-
-**Deliverable:** Continuous multi-camera intersection analyzer with live and historical statistics.
-
-## 7. Target application layout
-
-```text
-┌─────────────────────────────────────────────────────────────┐
-│ Shibuya Scene Analyzer            SYNC: 20.35s   ● Locked  │
-├──────────────────────────────┬──────────────────────────────┤
-│ FNN · Primary                │ ANN · Secondary              │
-│                              │                              │
-│        Camera view           │        Camera view           │
-│      + bounding boxes        │      + bounding boxes        │
-│      + local tracks          │      + local tracks          │
-│                              │                              │
-├──────────────────────────────┼──────────────────────────────┤
-│ Shared bird's-eye view       │ Statistics                   │
-│                              │                              │
-│           ╲   ╱              │ Type         Now     Total   │
-│            ╲ ╱               │ Pedestrians  342     28341   │
-│        ─────╳─────           │ Cars          14      4281   │
-│            ╱ ╲               │ Buses          3       328   │
-│           ╱   ╲              │ Trucks         2       183   │
-│                              │                              │
-├──────────────────────────────┴──────────────────────────────┤
-│ Sources │ Pipeline │ Calibration │ Sync │ Gates │ History  │
-└─────────────────────────────────────────────────────────────┘
-```
-
-## 8. Implementation priorities
-
-| Phase | Complexity | Independent value |
-|---|---|---|
-| 1. Tracking and counting | Low–Medium | High |
-| 2. Multi-source engine | Medium | High |
-| 3. Spatial calibration | Medium | High |
-| 4. Temporal synchronization | Medium–High | High |
-| 5. Object fusion | High | High |
-| 6. Advanced analytics | High | Incremental |
-
-Use recorded video pairs and replayable observation fixtures throughout development. Test synchronization against deliberately injected delays, calibration against held-out landmarks, and counting against manually annotated traffic cycles.
-
-**Keep YOLOv4-tiny initially.** Treat detection as a replaceable component rather than coupling the architecture to a particular model. Its limitations with small, overlapping pedestrians can be addressed independently once the tracking, synchronization and fusion infrastructure is established.
-
-The principal design goal is to evolve `cljn-cv-lab` from a **video-frame processing pipeline into a temporal, spatial scene model**, with video feeds acting as independent observation sources.
+Run `bb test core qt`, `bb build qt.main` and `bb build traffic.main` inside `nix develop`; also exercise existing ImGui tests on Linux when shared APIs change. Tests with patterns and synthetic observations cover mechanics, not field accuracy. Keep the starter configuration local-only until real reference frames, corresponding zones and landmarks have been validated.
