@@ -107,6 +107,8 @@ yt-dlp is not pinned in the flake on purpose: YouTube changes often, so keep
 it updated separately (`dnf install yt-dlp`, `pipx upgrade yt-dlp` or
 `yt-dlp -U`). Set `CVLAB_YT_DLP=/path/to/yt-dlp` to use another copy. Media
 URLs expire after some hours; when a stream stops, press Open again.
+yt-dlp is killed after 30 s (`CVLAB_YT_DLP_TIMEOUT_MS`); FFmpeg opens time out
+after 15 s and reads after 10 s.
 
 Run `bb` tasks inside the shell, or use `nix develop -c` for one command:
 

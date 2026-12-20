@@ -31,6 +31,8 @@
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
 #include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -309,23 +311,56 @@ namespace cvlab
                                         + " not found on PATH (install yt-dlp, or set CVLAB_YT_DLP)"
                                     : "cvlab: can't run " + exe + ": " + std::strerror(rc) };
       }
+      // A hung resolver must not pin the worker: kill it at the deadline.
+      char const *limit{ std::getenv("CVLAB_YT_DLP_TIMEOUT_MS") };
+      int const timeout_ms{ limit && *limit ? std::max(1, std::atoi(limit)) : 30000 };
+      auto const deadline{ std::chrono::steady_clock::now() + std::chrono::milliseconds{ timeout_ms } };
       std::string out;
       char buf[4096];
-      for(ssize_t n; (n = ::read(fd[0], buf, sizeof buf)) != 0;)
+      bool timed_out{ false };
+      for(;;)
       {
+        auto const left{ std::chrono::duration_cast<std::chrono::milliseconds>(
+                           deadline - std::chrono::steady_clock::now())
+                           .count() };
+        if(left <= 0)
+        {
+          timed_out = true;
+          break;
+        }
+        pollfd p{ fd[0], POLLIN, 0 };
+        int const ready{ ::poll(&p, 1, static_cast<int>(left)) };
+        if(ready < 0 && errno == EINTR)
+        {
+          continue;
+        }
+        if(ready <= 0)
+        {
+          timed_out = ready == 0;
+          break;
+        }
+        ssize_t const n{ ::read(fd[0], buf, sizeof buf) };
         if(n > 0)
         {
           out.append(buf, static_cast<size_t>(n));
         }
-        else if(errno != EINTR)
+        else if(n == 0 || errno != EINTR)
         {
           break;
         }
       }
       ::close(fd[0]);
+      if(timed_out)
+      {
+        ::kill(pid, SIGKILL);
+      }
       int status{};
       while(waitpid(pid, &status, 0) < 0 && errno == EINTR)
       {
+      }
+      if(timed_out)
+      {
+        throw std::runtime_error{ "cvlab: yt-dlp: timed out after " + std::to_string(timeout_ms) + " ms" };
       }
 
       while(!out.empty() && std::isspace(static_cast<unsigned char>(out.back())))

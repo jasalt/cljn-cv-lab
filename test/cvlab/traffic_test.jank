@@ -1,4 +1,5 @@
 (ns cvlab.traffic-test
+  (:include "cstdlib")
   (:require [cvlab.engine :as engine] [cvlab.traffic :as traffic] [cvlab.fusion :as fusion] [cvlab.vision :as cv]))
 
 (defn check [v] (when-not v (throw (ex-info "traffic assertion failed" {}))))
@@ -73,4 +74,14 @@
         (finally (engine/shutdown! ctx)))
       (check (zero? (cv/open-count)))
       (check (= base (cv/live-count))))
+    ;; A hung resolver fails within its deadline instead of pinning the worker.
+    (spit "target/hang-yt-dlp" "#!/bin/sh\nexec sleep 30\n")
+    (check (zero? (cpp/system "chmod 755 target/hang-yt-dlp")))
+    (cpp/setenv "CVLAB_YT_DLP" "target/hang-yt-dlp" 1)
+    (cpp/setenv "CVLAB_YT_DLP_TIMEOUT_MS" "300" 1)
+    (let [t (cv/now-seconds)
+          msg (try (cv/open! {:kind :youtube :url "https://example.invalid/x"}) nil
+                   (catch cpp/jank.runtime.object_ref e (ex-message e)))]
+      (check (and msg (re-find #"timed out" msg)))
+      (check (< (- (cv/now-seconds) t) 5)))
     (println "traffic passed")))
