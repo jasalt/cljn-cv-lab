@@ -15,6 +15,12 @@ without freezing the window. The pipeline is an atom of step maps, shown in a
 side panel (sliders, toggles, add/remove) that is a view of that atom. The
 Snapshot button saves the frame on screen as a PNG in `snapshots/`.
 
+
+Example Youtube livestream video analysis from Japan (https://www.youtube.com/watch?v=5B4LmH4JbnY): 
+
+https://github.com/user-attachments/assets/9deae54a-1dc1-4ade-b374-be023b270652
+
+
 | Qt (retained) | ImGui (immediate) |
 |---|---|
 | ![Qt shell](docs/img/qt.png) | ![ImGui shell](docs/img/imgui.png) |
