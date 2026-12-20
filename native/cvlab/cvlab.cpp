@@ -152,7 +152,7 @@ namespace cvlab
 #ifdef __APPLE__
       int device; // remapped AVFoundation index
       camera_source(int index, int device, cv::VideoCapture c)
-        : index{ index }, device{ device }, cap{ std::move(c) } {}
+        : index{ index }, cap{ std::move(c) }, device{ device } {}
       int opencv_index() const { return device; }
 #else
       camera_source(int index, cv::VideoCapture c) : index{ index }, cap{ std::move(c) } {}
@@ -271,15 +271,24 @@ namespace cvlab
       argv.push_back(nullptr);
 
       int fd[2];
-      if(pipe2(fd, O_CLOEXEC) != 0)
+      // pipe2 is Linux-only; set close-on-exec portably instead.
+      if(pipe(fd) != 0)
       {
         throw std::runtime_error{ "cvlab: pipe failed" };
+      }
+      if(fcntl(fd[0], F_SETFD, FD_CLOEXEC) == -1
+         || fcntl(fd[1], F_SETFD, FD_CLOEXEC) == -1)
+      {
+        ::close(fd[0]);
+        ::close(fd[1]);
+        throw std::runtime_error{ "cvlab: fcntl failed" };
       }
       posix_spawn_file_actions_t fa;
       posix_spawn_file_actions_init(&fa);
       posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
       posix_spawn_file_actions_adddup2(&fa, fd[1], 1);
       posix_spawn_file_actions_adddup2(&fa, fd[1], 2);
+      posix_spawn_file_actions_addclose(&fa, fd[0]);
       pid_t pid{};
       int const rc{ posix_spawnp(&pid, exe.c_str(), &fa, nullptr, argv.data(), environ) };
       posix_spawn_file_actions_destroy(&fa);
