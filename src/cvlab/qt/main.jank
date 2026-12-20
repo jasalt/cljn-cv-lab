@@ -15,6 +15,24 @@
 
 (defn set-source! [spec] (qt/gui #(engine/start! spec)))
 
+(defn- show-url-bar! [{:keys [url open spacer]} show?]
+  (qt/set! url :visible show?)
+  (qt/set! open :visible show?)
+  (qt/set! spacer :visible (not show?)))
+
+(defn- source-picked!
+  "Combo handler. The YouTube entry only shows the URL bar; Open starts it."
+  [{:keys [combo url] :as w}]
+  (let [spec (qt/current-data combo)
+        youtube? (= :youtube (:kind spec))]
+    (show-url-bar! w youtube?)
+    (if youtube?
+      (qt/invoke! url :set-focus)
+      (set-source! spec))))
+
+(defn- open-url! [{:keys [url]}]
+  (when-let [spec (vm/youtube-spec (qt/get url :text))] (set-source! spec)))
+
 (defn- show-status! []
   (when (and @status (qt/alive? @status))
     (qt/set! @status :text (vm/status-text @engine/state @engine/current))))
@@ -44,7 +62,13 @@
          bar (qt/make :QWidget {:layout [:hbox {:margins 0}]} left)
          _ (qt/make :QLabel {:text (:source layout/text)} bar)
          combo (qt/make :QComboBox {:object-name "source" :items (vm/source-items files)} bar)
-         _ (qt/make :QWidget {:stretch 1} bar)
+         youtube? (= :youtube (:kind spec))
+         url (qt/make :QLineEdit {:object-name "url" :stretch 1 :text (str (:url spec))
+                                  :placeholder-text (:url-placeholder layout/text)} bar)
+         open (qt/make :QPushButton {:object-name "open" :text (:open layout/text)
+                                     :enabled (some? (vm/youtube-spec (:url spec)))} bar)
+         spacer (qt/make :QWidget {:stretch 1} bar)
+         w {:combo combo :url url :open open :spacer spacer}
          snap (qt/make :QPushButton {:object-name "snapshot" :text (:snapshot layout/text)} bar)
          v (canvas/make #'draw {:object-name "view" :stretch 1 :minimum-size layout/canvas} left)
          s (qt/make :QLabel {:object-name "status"} left)]
@@ -58,14 +82,20 @@
                 (reset! view nil) (reset! status nil)
                 (engine/set-notify! (fn []))
                 (engine/cancel!))))
-     (qt/select-value! combo spec)
+     (qt/select-value! combo (vm/combo-value spec))
      (panel/mount! side)
      ;; Vars, so REPL redefinitions apply to the running window.
-     (qt/on! combo :current-index-changed (fn [_] (#'set-source! (qt/current-data combo))))
+     (qt/on! combo :current-index-changed (fn [_] (#'source-picked! w)))
+     (qt/on! url :text-changed (fn [t] (qt/set! open :enabled (some? (vm/youtube-spec t)))))
+     (qt/on! url :return-pressed (fn [] (#'open-url! w)))
+     (qt/on! open :clicked (fn [] (#'open-url! w)))
      (qt/on! snap :clicked (fn [] (engine/snapshot!)))
      (set-source! spec)
      (qt/set! win :size (select-keys layout/window [:width :height]))
      (qt/show! win)
+     ;; After show!: before it every child reads :visible false, and setting
+     ;; an equal value is skipped, so hiding earlier would not stick.
+     (show-url-bar! w youtube?)
      win)))
 
 (defn -main [& args]

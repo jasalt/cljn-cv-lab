@@ -12,9 +12,14 @@
                         (:on? gray) (= "gaussian blur" (:label blur))
                         (= "step-1-k" (:id (first (:params blur))))
                         (= [50 150] (mapv :value (:params canny))))))
-  (check "sources" (= ["test pattern" "camera 0" "file clip.avi"]
+  (check "sources" (= ["test pattern" "camera 0" "file clip.avi" "youtube "]
                       (mapv #(vm/status-text {:spec (:value %)} nil)
                             (vm/source-items [{:kind :file :path "clip.avi"}]))))
+  (check "youtube item last" (= "Youtube video / livestream" (:text (last (vm/source-items [])))))
+  (check "youtube status" (= "youtube https://y/v" (vm/status-text {:spec {:kind :youtube :url "https://y/v"}} nil)))
+  (check "youtube spec" (= {:kind :youtube :url "https://y/v"} (vm/youtube-spec "  https://y/v ")))
+  (check "blank url" (nil? (vm/youtube-spec "  ")))
+  (check "combo value" (= {:kind :youtube} (vm/combo-value {:kind :youtube :url "x"})))
   (check "status" (= "no source · saved a.png · error: bad"
                      (vm/status-text {:last-snapshot "a.png" :error "bad"} nil)))
   (check "placeholder" (= "No frame yet" (last (last (vm/frame-scene {} nil 80 60)))))

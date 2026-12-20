@@ -29,6 +29,10 @@
 
 (defonce frame-error (atom nil))
 
+;; The YouTube URL bar: shown while :youtube? (the combo's YouTube entry is
+;; picked), typed text in :url. Open starts the source; typing does not.
+(defonce url-bar (atom {:youtube? false :url ""}))
+
 (defn ui!
   "Run `f` on the UI thread at the start of the next frame. Returns a promise
    of its result (or of the exception it threw)."
@@ -47,10 +51,34 @@
   (ui/text (:source layout/text))
   (ui/same-line)
   (uix/set-next-item-width 200)
-  (uix/combo {:label "##source" :items (vm/source-items @files) :value (:spec state)
-              :on-change engine/start!})
-  (probe! "source" {:value (:spec state)})
-  (ui/same-line)
+  (let [{:keys [youtube? url]} @url-bar
+        value (if youtube? (:value vm/youtube-item) (vm/combo-value (:spec state)))]
+    (uix/combo {:label "##source" :items (vm/source-items @files) :value value
+                :on-change (fn [spec]
+                             (if (= :youtube (:kind spec))
+                               (swap! url-bar assoc :youtube? true)
+                               (do (swap! url-bar assoc :youtube? false)
+                                   (engine/start! spec))))})
+    (probe! "source" {:value value})
+    (ui/same-line)
+    (when youtube?
+      (let [open-w 60
+            snap-w 90
+            [aw _] (ui/content-region-avail)
+            new (do (uix/set-next-item-width (max 120 (- aw open-w snap-w)))
+                    (uix/input-text {:label "##url" :text url
+                                     :on-change #(swap! url-bar assoc :url %)}))
+            enter? (and (cpp/ImGui.IsItemFocused)
+                        (or (cpp/ImGui.IsKeyPressed cpp/ImGuiKey_Enter false)
+                            (cpp/ImGui.IsKeyPressed cpp/ImGuiKey_KeypadEnter false)))
+            spec (vm/youtube-spec new)]
+        (probe! "url" {:text new})
+        (ui/same-line)
+        (uix/with-disabled (nil? spec)
+          (ui/button {:label (:open layout/text) :on-click #(engine/start! spec)}))
+        (probe! "open" {:enabled? (some? spec)})
+        (when (and enter? spec) (engine/start! spec))
+        (ui/same-line))))
   (ui/button {:label (:snapshot layout/text) :on-click #(engine/snapshot!)})
   (probe! "snapshot" {}))
 
@@ -106,6 +134,7 @@
   "Open the window for `spec` and block until it is closed."
   [spec]
   (when (= :file (:kind spec)) (reset! files [spec]))
+  (when (= :youtube (:kind spec)) (reset! url-bar {:youtube? true :url (:url spec)}))
   (engine/set-notify! bx/wake!)
   (engine/start! spec)
   (try

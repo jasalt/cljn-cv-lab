@@ -12,7 +12,7 @@
             [cvlab.engine :as engine]
             [cvlab.qt.main :as main]
             [cvlab.pipeline :as p])
-  (:include "cljn_qt/native.hpp" "QImage" "QWidget" "QThread"))
+  (:include "cljn_qt/native.hpp" "QImage" "QWidget" "QThread" "cstdio" "cstdlib" "sys/stat.h"))
 
 (cpp/raw "namespace cvlab_window_test {
 // The canvas is grabbed as rendered. The frame is letterboxed, so the checks
@@ -38,6 +38,15 @@ inline bool grayscale(long long id) {
 }
 inline bool save(long long id, QString const &path) { return jqt::widget(id)->grab().save(path); }
 inline void sleep_ms(int ms) { QThread::msleep(static_cast<unsigned long>(ms)); }
+// A stand-in for yt-dlp: resolves any URL to the local test video and fails
+// like yt-dlp for URLs containing bad. Used through CVLAB_YT_DLP.
+inline bool fake_yt_dlp(std::string const &path, std::string const &video) {
+  FILE *f = std::fopen(path.c_str(), \"w\");
+  if(!f) return false;
+  std::fprintf(f, \"#!/bin/sh\\ncase $* in *bad*) echo 'ERROR: Video unavailable' >&2; exit 1;; esac\\necho '%s'\\n\", video.c_str());
+  std::fclose(f);
+  return chmod(path.c_str(), 0755) == 0 && setenv(\"CVLAB_YT_DLP\", path.c_str(), 1) == 0;
+}
 }")
 
 (defonce failures (atom []))
@@ -60,6 +69,8 @@ inline void sleep_ms(int ms) { QThread::msleep(static_cast<unsigned long>(ms)); 
 
 (def video "target/window-test.avi")
 
+(def yt-url "https://www.youtube.com/watch?v=dfVK7ld38Ys")
+
 ;; GUI-thread liveness probe: counts event-loop turns while a slow `process` runs.
 (defonce gui-ticks (atom 0))
 (defonce probing (atom false))
@@ -70,6 +81,7 @@ inline void sleep_ms(int ms) { QThread::msleep(static_cast<unsigned long>(ms)); 
 
 (defn -main [& _]
   (check "write test video" (cv/write-test-video! video {:width 320 :height 240 :frames 10 :fps 30}))
+  (check "fake yt-dlp" (cpp/cvlab_window_test.fake_yt_dlp "target/fake-yt-dlp" video))
   (check "parse args" (= [{:kind :pattern :width 640 :height 480}
                           {:kind :camera :index 2}
                           {:kind :file :path "a.avi"}]
@@ -81,10 +93,13 @@ inline void sleep_ms(int ms) { QThread::msleep(static_cast<unsigned long>(ms)); 
         (let [win (main/ui)
               view (t/find! win "view")
               combo (t/find! win "source")
-              status (t/find! win "status")]
+              status (t/find! win "status")
+              url (t/find! win "url")
+              open (t/find! win "open")]
           (steps 400
             #(do (check "frames flowing" (pos? (:frames @engine/state)))
                  (check "pixmap shown" (cpp/cvlab_window_test.has_pixmap view))
+                 (check "url bar hidden" (not (or (qt/get url :visible) (qt/get open :visible))))
                  (check "status shows fps" (re-find #"test pattern · [0-9.]+ fps · pipeline [0-9.]+ ms" (qt/get status :text)))
                  (check "colour frames" (not (cpp/cvlab_window_test.grayscale view)))
                  (check "worker running" (some? (:worker @engine/state)))
@@ -141,12 +156,28 @@ inline void sleep_ms(int ms) { QThread::msleep(static_cast<unsigned long>(ms)); 
                           (= {:width 320 :height 240} size)))
                  (reset! frames0 (:frames @engine/state)))
             #(do (check "file loops" (> (:frames @engine/state) (+ @frames0 5)))
+                 (t/choose-value! combo {:kind :youtube}))
+            #(do (check "youtube shows url bar" (and (qt/get url :visible) (qt/get open :visible)))
+                 (check "picking youtube keeps the source" (= :file (:kind (:spec @engine/state))))
+                 (check "open disabled while blank" (not (qt/get open :enabled)))
+                 (t/type! url yt-url)
+                 (check "typing does not start" (= :file (:kind (:spec @engine/state))))
+                 (check "open enabled" (qt/get open :enabled))
+                 (t/click! open))
+            #(do (check "youtube source" (= {:kind :youtube :url yt-url} (:spec @engine/state)))
+                 (check "youtube status" (re-find #"^youtube https://www.youtube.com/watch\?v=dfVK7ld38Ys · " (qt/get status :text)))
+                 (check "one source open" (= 1 (cv/open-count)))
+                 (t/type! url "https://www.youtube.com/watch?v=bad")
+                 (t/key! url :return))
+            #(do (check "enter opens" (= "https://www.youtube.com/watch?v=bad" (:url (:spec @engine/state))))
+                 (check "yt-dlp error shown" (re-find #"error: cvlab: yt-dlp: ERROR: Video unavailable" (qt/get status :text)))
                  ;; Camera 0 is absent in CI. If a camera exists, it simply runs.
-                 (t/choose! combo 1))
+                 (t/choose-value! combo {:kind :camera :index 0}))
             #(do (check "camera choice handled"
                         (or (some? (:worker @engine/state))
                             (re-find #"error: cvlab: camera 0 not available" (qt/get status :text))))
                  (check "sources not leaked" (<= (cv/open-count) 1))
+                 (check "url bar hidden again" (not (qt/get url :visible)))
                  (t/choose! combo 0))
             #(check "back to pattern" (and (:worker @engine/state)
                                            (re-find #"^test pattern" (qt/get status :text))))))))

@@ -22,6 +22,17 @@
 #include <algorithm>
 #include <string>
 #include <unordered_map>
+#include <vector>
+
+#include <cctype>
+#include <cerrno>
+#include <cstring>
+#include <fcntl.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+extern char **environ;
 
 #ifdef __APPLE__
 // mac_camera.mm: built-in cameras first, so camera 0 is the machine's own
@@ -232,6 +243,102 @@ namespace cvlab
       throw std::runtime_error{ "cvlab: can't open video " + p };
     }
     return add(std::make_shared<capture_source>(std::move(c), true));
+  }
+
+  namespace
+  {
+    // Run yt-dlp (PATH, or $CVLAB_YT_DLP) without a shell, so the URL is never
+    // interpreted. stdout and stderr share one pipe: on success the last line
+    // is the media URL, on failure it is yt-dlp's error message.
+    //
+    // Format: frames only, so prefer a video-only stream (bv*), then a muxed
+    // one (b). best[...] alone matches only muxed formats, which YouTube may
+    // not offer, e.g. yt-dlp without a JS runtime sees only video-only HLS
+    // formats for livestreams: "Requested format is not available".
+    std::string resolve_url(std::string const &url)
+    {
+      char const *env{ std::getenv("CVLAB_YT_DLP") };
+      std::string const exe{ env && *env ? env : "yt-dlp" };
+      std::vector<std::string> args{ exe,         "--no-playlist", "--no-warnings",
+                                     "-f",        "bv*[height<=720]/b[height<=720]/bv*/b",
+                                     "-g",        "--", url };
+      std::vector<char *> argv;
+      for(auto &a : args)
+      {
+        argv.push_back(a.data());
+      }
+      argv.push_back(nullptr);
+
+      int fd[2];
+      if(pipe2(fd, O_CLOEXEC) != 0)
+      {
+        throw std::runtime_error{ "cvlab: pipe failed" };
+      }
+      posix_spawn_file_actions_t fa;
+      posix_spawn_file_actions_init(&fa);
+      posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
+      posix_spawn_file_actions_adddup2(&fa, fd[1], 1);
+      posix_spawn_file_actions_adddup2(&fa, fd[1], 2);
+      pid_t pid{};
+      int const rc{ posix_spawnp(&pid, exe.c_str(), &fa, nullptr, argv.data(), environ) };
+      posix_spawn_file_actions_destroy(&fa);
+      ::close(fd[1]);
+      if(rc != 0)
+      {
+        ::close(fd[0]);
+        throw std::runtime_error{ rc == ENOENT
+                                    ? "cvlab: " + exe
+                                        + " not found on PATH (install yt-dlp, or set CVLAB_YT_DLP)"
+                                    : "cvlab: can't run " + exe + ": " + std::strerror(rc) };
+      }
+      std::string out;
+      char buf[4096];
+      for(ssize_t n; (n = ::read(fd[0], buf, sizeof buf)) != 0;)
+      {
+        if(n > 0)
+        {
+          out.append(buf, static_cast<size_t>(n));
+        }
+        else if(errno != EINTR)
+        {
+          break;
+        }
+      }
+      ::close(fd[0]);
+      int status{};
+      while(waitpid(pid, &status, 0) < 0 && errno == EINTR)
+      {
+      }
+
+      while(!out.empty() && std::isspace(static_cast<unsigned char>(out.back())))
+      {
+        out.pop_back();
+      }
+      std::string const last{ out.substr(out.find_last_of('\n') + 1) };
+      if(!WIFEXITED(status) || WEXITSTATUS(status) != 0 || last.empty())
+      {
+        throw std::runtime_error{ "cvlab: yt-dlp: " + (last.empty() ? std::string{ "failed" } : last) };
+      }
+      return last;
+    }
+  }
+
+  long long open_url(std::string const &url)
+  {
+    if(url.empty())
+    {
+      throw std::runtime_error{ "cvlab: no URL" };
+    }
+    auto const media{ resolve_url(url) };
+    cv::VideoCapture c{ media,
+                        cv::CAP_FFMPEG,
+                        { cv::CAP_PROP_OPEN_TIMEOUT_MSEC, 15000, cv::CAP_PROP_READ_TIMEOUT_MSEC, 10000 } };
+    if(!c.isOpened())
+    {
+      throw std::runtime_error{ "cvlab: can't open stream for " + url };
+    }
+    // No looping: a stream ends, or fails and the user opens it again.
+    return add(std::make_shared<capture_source>(std::move(c), false));
   }
 
   void close(long long id)

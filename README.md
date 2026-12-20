@@ -7,7 +7,8 @@ shells over one shared core: retained-mode Qt
 [architecture decisions](docs/adr/README.md) or the
 [historical design sketch](docs/history/2026-12-18-plan.md).
 
-A window shows the test pattern, a camera or a video file. A worker thread
+A window shows the test pattern, a camera, a video file or a YouTube video /
+livestream. A worker thread
 (`cvlab.engine` future) grabs each frame and runs it through the pipeline; the
 UI thread only shows the newest frame, so a slow pipeline lowers the frame rate
 without freezing the window. The pipeline is an atom of step maps, shown in a
@@ -77,12 +78,23 @@ for the profile and launch command.
 `nix develop` provides Babashka and the compiler, and sets `CLJN_QT_SRC`,
 `JANK_IMGUI_SRC` and `CVLAB_IMGUI_SRC` to the pinned sources in the Nix store.
 The shell follows ClojureNative's nixpkgs revision for Qt, OpenCV and Mesa.
+### YouTube source
+
+Pick *Youtube video / livestream* in the source combo, paste a URL into the
+bar beside it, and press Open (or Enter). The system `yt-dlp` resolves the
+page URL to a media URL (video only, max 720p), which OpenCV's FFmpeg backend plays.
+yt-dlp is not pinned in the flake on purpose: YouTube changes often, so keep
+it updated separately (`dnf install yt-dlp`, `pipx upgrade yt-dlp` or
+`yt-dlp -U`). Set `CVLAB_YT_DLP=/path/to/yt-dlp` to use another copy. Media
+URLs expire after some hours; when a stream stops, press Open again.
+
 Run `bb` tasks inside the shell, or use `nix develop -c` for one command:
 
 ```sh
 nix develop -c bb dev qt             # Qt: JIT + nREPL (.nrepl-port), test pattern
 nix develop -c bb dev imgui          # ImGui: the same, shell on the main thread
 nix develop -c bb dev qt --camera 0  # or --file clip.avi (loops); same for imgui
+nix develop -c bb dev qt --youtube 'https://www.youtube.com/watch?v=dfVK7ld38Ys'
 nix develop -c bb run qt.main        # AOT binary target/qt.main (no nREPL)
 nix develop -c bb run imgui.main     # AOT binary target/imgui.main
 nix develop -c bb test               # all tests (or core / qt / imgui / names)

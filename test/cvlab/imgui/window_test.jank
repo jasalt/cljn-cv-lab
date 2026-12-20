@@ -89,6 +89,23 @@
         (check "frame error shown after recovery" (re-find #"broken panel" (str (:text (get @probes "status")))))
         (check "frame error cleared" (nil? @main/frame-error)))
 
+      ;; the URL bar shows only for the YouTube entry; typing alone starts nothing
+      (frame!)
+      (check "no url bar by default" (not (contains? @probes "url")))
+      (reset! main/url-bar {:youtube? true :url ""})
+      (frame!)
+      (check "url bar shown" (= "" (:text (get @probes "url"))))
+      (check "open disabled while blank" (false? (:enabled? (get @probes "open"))))
+      (swap! main/url-bar assoc :url "https://www.youtube.com/watch?v=x")
+      (frame!)
+      (check "open enabled" (:enabled? (get @probes "open")))
+      (check "typing does not start" (= :pattern (:kind (:spec @engine/state))))
+      (check "combo shows youtube" (= {:kind :youtube} (:value (get @probes "source"))))
+      (reset! main/url-bar {:youtube? false :url ""})
+      (swap! probes dissoc "url")
+      (frame!)
+      (check "url bar hidden" (not (contains? @probes "url")))
+
       ;; an error from the engine shows in the status line
       (engine/start! {:kind :file :path "target/missing-imgui-video.avi"})
       (until! "error shown" #(re-find #"error: " (str (:text (get @probes "status")))))

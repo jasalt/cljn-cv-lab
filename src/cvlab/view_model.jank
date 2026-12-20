@@ -1,5 +1,6 @@
 (ns cvlab.view-model
-  (:require [cvlab.cli :as cli]
+  (:require [clojure.string :as str]
+            [cvlab.cli :as cli]
             [cvlab.layout :as layout]
             [cvlab.pipeline :as p]
             [cvlab.scene :as scene]
@@ -10,6 +11,7 @@
          :pattern "test pattern"
          :camera (str "camera " (:index spec 0))
          :file (str "file " (:path spec))
+         :youtube (str "youtube " (:url spec))
          "no source")
        (when worker
          (str " · " (format "{:.1f}" (double fps)) " fps · pipeline "
@@ -49,10 +51,26 @@
       ;; Enumeration unavailable: keep the always-tried default.
       [{:text "Camera 0" :value {:kind :camera :index 0}}])))
 
+(def youtube-item
+  "The YouTube combo entry. Picking it shows the URL bar; Open starts it."
+  {:text "Youtube video / livestream" :value {:kind :youtube}})
+
 (defn source-items [extra]
-  (into (into [{:text "Test pattern" :value cli/default-source}] (vec (camera-items)))
-        (map (fn [spec] {:text (str "File: " (:path spec)) :value spec}))
-        extra))
+  (-> (into [{:text "Test pattern" :value cli/default-source}] (camera-items))
+      (into (map (fn [spec] {:text (str "File: " (:path spec)) :value spec}))
+            extra)
+      (conj youtube-item)))
+
+(defn combo-value
+  "What the source combo shows for spec: a URL spec maps to the YouTube entry."
+  [spec]
+  (if (= :youtube (:kind spec)) (:value youtube-item) spec))
+
+(defn youtube-spec
+  "The spec Open starts for the typed text, or nil when it is blank."
+  [text]
+  (let [url (str/trim (str text))]
+    (when-not (str/blank? url) {:kind :youtube :url url})))
 
 (def add-items
   (vec (for [[op {:keys [label]}] (sort-by key p/specs)] {:text (or label (name op)) :value op})))
