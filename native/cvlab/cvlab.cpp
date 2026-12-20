@@ -474,6 +474,20 @@ namespace cvlab
 #endif
     }
 
+    std::filesystem::path resource_dir()
+    {
+      // Native .app layout: Resources/models and Resources/share. The loose
+      // release layout (models/ and share/ beside the exe) remains supported.
+      auto const exe{ executable_dir() };
+      if(!exe.empty() && exe.parent_path().filename() == "Contents")
+      {
+        auto const resources{ exe.parent_path() / "Resources" };
+        std::error_code ec;
+        if(std::filesystem::is_directory(resources, ec)) return resources;
+      }
+      return exe;
+    }
+
     bool existing_dir(std::filesystem::path const &p)
     {
       std::error_code ec;
@@ -513,7 +527,7 @@ namespace cvlab
     // see bb/cvlab/native.clj).
     auto const *d{ std::getenv("CVLAB_CASCADES") };
     if(d && *d) return std::string{ d };
-    auto const local{ executable_dir() / "share" / "haarcascades" };
+    auto const local{ resource_dir() / "share" / "haarcascades" };
     if(!local.empty() && existing_dir(local)) return local.string();
 #ifdef CVLAB_DEFAULT_CASCADES
     return CVLAB_DEFAULT_CASCADES;
@@ -593,7 +607,7 @@ namespace cvlab
   {
     auto const *d{ std::getenv("CVLAB_MODELS") };
     if(d && *d) return std::string{ d };
-    auto const local{ executable_dir() / "models" };
+    auto const local{ resource_dir() / "models" };
     if(!local.empty() && existing_dir(local)) return local.string();
     return std::string{ "target/models" };
   }

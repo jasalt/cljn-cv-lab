@@ -1,8 +1,7 @@
 (ns cvlab.release
-  "macOS standalone release folder: target/qt.main plus its native libraries,
-   Qt platform/style plugins, model, and face cascade, with install names
-   rewritten to @rpath and ad-hoc signed. The result can be zipped and uploaded
-   to a GitHub release."
+  "macOS standalone .app bundle: the AOT binary plus its native libraries,
+   Qt plugins and data, with install names rewritten to @rpath. Sign nested code
+   before sealing the application."
   (:require [babashka.fs :as fs]
             [babashka.process :as p]
             [clojure.string :as str]
@@ -16,15 +15,12 @@
 (defn- run [args]
   (apply p/shell {:out :string} args))
 
-(defn- run-in [dir args]
-  (apply p/shell {:out :string :dir (str dir)} args))
-
 (defn- otool-deps [path]
   (let [out (:out (run ["otool" "-L" path]))]
     (->> (rest (str/split-lines out))
          (map str/trim)
          (remove str/blank?)
-         (map #(first (str/split % #"\s+")))
+         (map #(first (str/split % #" \(compatibility version")))
          vec)))
 
 (defn- otool-rpaths [path]
@@ -48,7 +44,7 @@
 (defn- unique-lib-dest [dest->source src]
   (let [base (lib-file-name src)]
     (loop [name base n 1]
-      (let [rel (str (fs/path "lib" name))]
+      (let [rel (str (fs/path "Frameworks" name))]
         (cond
           (not (contains? dest->source rel)) rel
           (= (get dest->source rel) src) rel
@@ -91,17 +87,15 @@
                  deps)]
             (recur queue)))
         nil))
-    {:entries @entries
-     :source->dest @source->dest
-     :deps-by-dest @deps-by-dest}))
+    {:entries @entries :source->dest @source->dest :deps-by-dest @deps-by-dest}))
 
-(defn- copy-entry! [release-dir {:keys [src dest]}]
-  (let [out (fs/path release-dir dest)]
+(defn- copy-entry! [app {:keys [src dest]}]
+  (let [out (fs/path app dest)]
     (fs/create-dirs (fs/parent out))
     (run ["cp" "-fL" src (str out)])))
 
-(defn- patch-entry! [release-dir {:keys [src dest type]} deps source->dest]
-  (let [out (str (fs/path release-dir dest))
+(defn- patch-entry! [app-dir {:keys [src dest type]} deps source->dest]
+  (let [out (str (fs/path app-dir dest))
         changes (mapcat (fn [dep]
                           (when-not (system-dep? dep)
                             (let [new-name (str (fs/file-name (get source->dest dep)))]
@@ -115,12 +109,14 @@
                      [out])]
     (run args)
     (let [rpath (case type
-                  :exe "@executable_path/lib"
+                  :exe "@executable_path/../Frameworks"
                   :lib "@loader_path"
-                  :plugin "@loader_path/../../lib")]
+                  :plugin "@loader_path/../../Frameworks")]
       (run ["install_name_tool" "-add_rpath" rpath out]))
-    ;; arm64 macOS requires every modified Mach-O to carry a valid signature.
-    (p/shell {:out :string :err :string} "codesign" "--force" "--sign" "-" out)))
+    (doseq [dep (remove system-dep? (otool-deps out))]
+      (when-not (and (re-matches #"@rpath/[^/]+" dep)
+                     (fs/regular-file? (fs/path app-dir "Frameworks" (fs/file-name dep))))
+        (throw (ex-info "Unresolved bundle dependency" {:file out :dependency dep}))))))
 
 (defn- qt-plugins-dir []
   (or (some (fn [dir] (when (fs/directory? dir) dir))
@@ -134,13 +130,38 @@
   (fs/create-dirs (fs/parent dest))
   (run ["cp" "-fL" (str src) (str dest)]))
 
+(defn- app-name [] "cljn-cv-lab")
+
+(def bundle-id "dev.jank.cljn-cv-lab")
+
 (defn- release-dir []
   (let [arch (str/trim (:out (run ["uname" "-m"])))]
-    (fs/absolutize (fs/path "release" (str "cljn-cv-lab-macos-" arch)))))
+    (fs/absolutize (fs/path "release" (str (app-name) "-macos-" arch)))))
+
+(defn- info-plist []
+  (str "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+       "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
+       "\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+       "<plist version=\"1.0\"><dict>\n"
+       "  <key>CFBundleName</key><string>cljn-cv-lab</string>\n"
+       "  <key>CFBundleDisplayName</key><string>cljn-cv-lab</string>\n"
+       "  <key>CFBundleIdentifier</key><string>" bundle-id "</string>\n"
+       "  <key>CFBundleExecutable</key><string>cljn-cv-lab</string>\n"
+       "  <key>CFBundlePackageType</key><string>APPL</string>\n"
+       "  <key>CFBundleShortVersionString</key><string>0.1</string>\n"
+       "  <key>CFBundleVersion</key><string>0.1</string>\n"
+       "  <key>CFBundleDevelopmentRegion</key><string>en</string>\n"
+       "  <key>CFBundleSupportedPlatforms</key><array><string>MacOSX</string></array>\n"
+       "  <key>NSHighResolutionCapable</key><true/>\n"
+       "  <key>NSCameraUsageDescription</key><string>cljn-cv-lab can analyze a camera frame.</string>\n"
+       "  <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>\n"
+       "</dict></plist>\n"))
 
 (defn release!
   "Build the Qt AOT binary and assemble release/cljn-cv-lab-macos-<arch>/
-   plus a sibling .zip. macOS only."
+   cljn-cv-lab.app plus a sibling .zip. macOS only. Ad-hoc signed for local
+   use; optionally set CVLAB_RELEASE_SIGN_IDENTITY to a Developer ID identity
+   for distribution (see README)."
   []
   (when-not (macos?)
     (throw (ex-info "bb release is currently macOS-only" {:os (System/getProperty "os.name")})))
@@ -149,45 +170,51 @@
   (jank/prepare! :qt)
   (jank/prepared-binary! "qt.main")
 
-  (let [dir (release-dir)
+  (let [dir (str (release-dir))
+        app (str (fs/path dir "cljn-cv-lab.app"))
+        contents (str (fs/path app "Contents"))
+        resources (fs/path contents "Resources")
         qt-plugins (qt-plugins-dir)
         opencv-prefix (str/trim (:out (run ["pkg-config" "--variable=prefix" "opencv4"])))
         roots (concat
                [{:src (str (fs/absolutize "target/qt.main"))
-                 :dest "cljn-cv-lab"
-                 :type :exe}
-                {:src (str (fs/absolutize (fs/path "target" (env/lib-name "cvlab"))))
-                 :dest (str (fs/path "lib" (env/lib-name "cvlab")))
-                 :type :lib}
-                {:src (str (fs/absolutize (fs/path "target" (env/lib-name "cvlab_qt"))))
-                 :dest (str (fs/path "lib" (env/lib-name "cvlab_qt")))
-                 :type :lib}]
+                 :dest "MacOS/cljn-cv-lab"
+                 :type :exe}]
                (for [rel ["platforms/libqcocoa.dylib"
                           "styles/libqmacstyle.dylib"]
-                     :let [src (fs/path qt-plugins rel)]
-                     :when (fs/exists? src)]
-                 {:src (str src) :dest (str (fs/path "plugins" rel)) :type :plugin}))
+                     :let [src (fs/path qt-plugins rel)]]
+                 {:src (str src) :dest (str (fs/path "PlugIns" rel)) :type :plugin}))
         {:keys [entries source->dest deps-by-dest]} (trace-mach-o roots)]
     (fs/delete-tree dir)
-    (fs/create-dirs dir)
+    (fs/create-dirs contents)
     (doseq [entry entries]
-      (copy-entry! dir entry))
+      (copy-entry! contents entry))
     (doseq [entry entries]
-      (patch-entry! dir entry (get deps-by-dest (:dest entry)) source->dest))
+      (patch-entry! contents entry (get deps-by-dest (:dest entry)) source->dest))
     (doseq [{:keys [name]} models/files]
-      (copy-resource! (fs/path (models/dir) name) (fs/path dir "models" name)))
+      (copy-resource! (fs/path (models/dir) name) (fs/path resources "models" name)))
     ;; The app's face step uses this cascade by default; other stock cascades
     ;; can still be passed explicitly through CVLAB_CASCADES.
     (copy-resource! (fs/path opencv-prefix "share" "opencv4" "haarcascades"
                              "haarcascade_frontalface_default.xml")
-                    (fs/path dir "share" "haarcascades"
+                    (fs/path resources "share" "haarcascades"
                              "haarcascade_frontalface_default.xml"))
-    (spit (str (fs/path dir "qt.conf"))
-          "[Paths]\nPrefix = .\nPlugins = plugins\n")
-    (let [parent (fs/parent dir)
-          zip (str (fs/path parent (str (fs/file-name dir) ".zip")))]
+    (spit (str (fs/path resources "qt.conf")) "[Paths]\nPlugins = PlugIns\n")
+    (spit (str (fs/path contents "Info.plist")) (info-plist))
+    (run ["plutil" "-lint" (str (fs/path contents "Info.plist"))])
+    (let [identity (or (not-empty (System/getenv "CVLAB_RELEASE_SIGN_IDENTITY")) "-")
+          developer? (not= identity "-")
+          sign (concat ["codesign" "--force" "--sign" identity]
+                       (when developer? ["--timestamp" "--options" "runtime"]))]
+      (doseq [{:keys [dest type]} entries :when (not= type :exe)]
+        (apply p/shell {:err :string} (concat sign [(str (fs/path contents dest))])))
+      (when-not (fs/executable? (fs/path contents "MacOS" (app-name)))
+        (throw (ex-info "Missing app executable" {:app app})))
+      (run (concat sign (when developer? ["--entitlements" "native/cvlab/camera.plist"]) [app]))
+      (run ["codesign" "--verify" "--deep" "--strict" app]))
+    (let [zip (str dir ".zip")]
       (fs/delete-if-exists zip)
-      (run-in parent ["ditto" "-c" "-k" "--keepParent" (str (fs/file-name dir)) zip])
-      (println "release folder:" (str dir))
+      (run ["ditto" "-c" "-k" "--keepParent" (str app) zip])
+      (println "release app:" (str app))
       (println "release zip:" zip)
-      {:dir (str dir) :zip zip})))
+      {:dir (str dir) :app (str app) :zip zip})))

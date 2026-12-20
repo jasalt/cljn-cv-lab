@@ -103,7 +103,7 @@ nix develop -c bb dev qt --camera 0  # or --file clip.avi (loops); same for imgu
 nix develop -c bb dev qt --youtube 'https://www.youtube.com/watch?v=dfVK7ld38Ys'
 nix develop -c bb run qt.main        # AOT binary target/qt.main (no nREPL)
 nix develop -c bb run imgui.main     # AOT binary target/imgui.main
-nix develop -c bb release             # macOS standalone folder + zip in release/
+nix develop -c bb release             # macOS standalone .app + zip in release/
 nix develop -c bb test               # all tests (or core / qt / imgui / names)
 nix develop -c bb check:boundary     # toolkit isolation; runs first in bb test
 nix develop -c bb test:bb            # build tooling tests
@@ -284,6 +284,34 @@ the chain. With the synthetic source (drawing is CPU-heavy) the end-to-end gain
 is 16%; a camera or file source would make the pipeline a larger share. No
 handles leak in any variant. Not compared with Python/PySide yet.
 
+## macOS release
+
+`nix develop -c bb release` creates `release/cljn-cv-lab-macos-<arch>/cljn-cv-lab.app`
+plus `release/cljn-cv-lab-macos-<arch>.zip`. The app includes the native libraries
+in `Contents/Frameworks`, Cocoa and style plugins in `Contents/PlugIns`, and
+Qt configuration, model and face cascade in `Contents/Resources`. Only the
+YouTube source needs an external `yt-dlp` accessible to the app.
+
+The default signature is ad hoc. Test a browser download on a clean Mac:
+unzip, move the app to Applications and open it in Finder. If blocked and you
+trust the build, use **System Settings → Privacy & Security → Open Anyway**
+for the app. A single exception isn't guaranteed. Camera consent is separate.
+
+For public distribution use Developer ID Application signing and Apple
+notarization. With the signing certificate installed and an existing notarytool
+Keychain profile, run on macOS (replace the identity and profile):
+
+```sh
+export CVLAB_RELEASE_SIGN_IDENTITY='Developer ID Application: NAME (TEAMID)'
+nix develop -c bb release
+base="release/cljn-cv-lab-macos-$(uname -m)"
+app="$base/cljn-cv-lab.app"
+xcrun notarytool submit "$base.zip" --keychain-profile PROFILE --wait
+# Only after status Accepted, staple and repackage for GitHub:
+xcrun stapler staple "$app" && spctl --assess --type execute -vv "$app" &&
+  ditto -c -k --keepParent "$app" "$base-notarized.zip"
+```
+
 ## Notes
 
 - Don't name a namespace `cvlab.cv`: it becomes the C++ namespace `cvlab::cv`
@@ -297,16 +325,7 @@ handles leak in any variant. Not compared with Python/PySide yet.
   from the same directory, so run it through `bb run` (which sets
   `LD_LIBRARY_PATH`) or set that yourself. It stays up until the window is
   closed; offscreen it runs until killed.
-- `bb release` assembles `release/cljn-cv-lab-macos-<arch>/` and a sibling
-  `.zip` for a GitHub release: the executable, all non-system dylibs (flattened
-  into `lib/` with `@rpath` install names, ad-hoc signed), only the Qt platform
-  and macOS style plugins, `qt.conf`, the default face cascade, and the
-  road-user model. Models and cascades are found next to the executable, so the
-  folder runs from any working directory with no Nix environment. It needs a
-  macOS host and Nix dev shell to build; transparent zipping is via `ditto`.
-  Downloaded GitHub artifacts still get Gatekeeper quarantine: ad-hoc signing
-  is not Apple notarization, so users may need to right-click Open or run
-  `xattr -dr com.apple.quarantine cljn-cv-lab-macos-<arch>`.
+- See [macOS release](#macos-release) for a standalone Finder application.
 - Not measured: startup time to first frame, or a comparison with an
   equivalent Python/PySide script (plan open question 3). `bb bench` covers
   per-frame cost only.
