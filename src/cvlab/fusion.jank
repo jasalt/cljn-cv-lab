@@ -1,5 +1,5 @@
 (ns cvlab.fusion
-  "One delayed timeline. Positive offset means ANN arrives later."
+  "One delayed timeline on the shared :acquired-ms clock. Positive offset\n   means ANN arrives later."
   (:require [cvlab.traffic :as traffic]))
 
 (defn project [[a b c d e f g h i] [x y]]
@@ -8,7 +8,7 @@
       [(/ (+ (* a x) (* b y) c) (double w)) (/ (+ (* d x) (* e y) f) (double w))])))
 
 (defn- bins [history zone]
-  (into {} (for [[second frames] (group-by #(quot (:timestamp-ms %) 1000) history)]
+  (into {} (for [[second frames] (group-by #(quot (:acquired-ms %) 1000) history)]
              [second (/ (double (reduce + (for [frame frames]
                          (count (filter #(traffic/inside? zone (:anchor %)) (:objects frame))))))
                         (count frames))])))
@@ -47,9 +47,9 @@
 
 (defn aligned [fnn ann offset matrix]
   (when (and matrix offset (seq fnn) (seq ann))
-    (let [end (min (:timestamp-ms (peek fnn)) (- (:timestamp-ms (peek ann)) offset))
-          f (last (take-while #(<= (:timestamp-ms %) end) fnn))
-          a (when f (first (sort-by #(abs (- (:timestamp-ms %) offset (:timestamp-ms f))) ann)))]
+    (let [end (min (:acquired-ms (peek fnn)) (- (:acquired-ms (peek ann)) offset))
+          f (last (take-while #(<= (:acquired-ms %) end) fnn))
+          a (when f (first (sort-by #(abs (- (:acquired-ms %) offset (:acquired-ms f))) ann)))]
       (when (and (:calibrated? f) (:calibrated? a)
-                 (<= (abs (- (:timestamp-ms a) offset (:timestamp-ms f))) 150))
-        {:timestamp-ms (:timestamp-ms f) :pairs (matches f a matrix 35)}))))
+                 (<= (abs (- (:acquired-ms a) offset (:acquired-ms f))) 150))
+        {:acquired-ms (:acquired-ms f) :pairs (matches f a matrix 35)}))))

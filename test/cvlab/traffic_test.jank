@@ -5,7 +5,7 @@
 (def zone [[0 0] [1 0] [1 1] [0 1]])
 (def size {:width 100 :height 100})
 (defn sample [t x]
-  {:timestamp-ms t :calibrated? true :size size
+  {:acquired-ms t :calibrated? true :size size
    :objects (traffic/prepare [{:class :bus :x x :y 30 :width 10 :height 10}] size [])})
 
 (defn -main [& _]
@@ -23,10 +23,30 @@
           id (:local-id (first (:objects reversed)))]
       (check (= {id id} (fusion/matches reversed reversed matrix 35))))
     (check (empty? (traffic/prepare (:objects frame) size [zone])))
-    (check (= {1 1} (:pairs (fusion/aligned [frame] [(assoc frame :timestamp-ms 20400)] 20000 matrix))))
+    (check (= {1 1} (:pairs (fusion/aligned [frame] [(assoc frame :acquired-ms 20400)] 20000 matrix))))
     (check (nil? (fusion/aligned [frame] [(assoc frame :calibrated? false)] 0 matrix)))
-    (let [xs (mapv (fn [n] (assoc frame :timestamp-ms (* n 1000)
+    (let [xs (mapv (fn [n] (assoc frame :acquired-ms (* n 1000)
                                    :objects (vec (repeat (mod (* n n) 31) (first (:objects frame)))))) (range 55))]
-      (check (= 20000 (fusion/estimate xs (mapv #(update % :timestamp-ms + 20000) xs) zone zone)))
+      (check (= 20000 (fusion/estimate xs (mapv #(update % :acquired-ms + 20000) xs) zone zone)))
       (check (nil? (fusion/estimate [] [] zone zone))))
+    (let [s {:generation 1 :frame-id 0 :acquired-ms 1000 :source-ms 5000}
+          next-s (fn [m] (merge s {:frame-id 1 :acquired-ms 1040 :source-ms 5040} m))]
+      (check (not (traffic/discontinuity? nil s)))
+      (check (not (traffic/discontinuity? s (next-s {}))))
+      (check (not (traffic/discontinuity? s (next-s {:source-ms nil}))))
+      (check (traffic/discontinuity? s (next-s {:generation 2})))
+      (check (traffic/discontinuity? s (next-s {:acquired-ms 900})))
+      (check (traffic/discontinuity? s (next-s {:acquired-ms 20000})))
+      (check (traffic/discontinuity? s (next-s {:source-ms 0})))
+      (check (traffic/discontinuity? s (next-s {:source-ms 60000}))))
+    (let [history (atom [{:acquired-ms 0 :stale true}])
+          process (traffic/processor :fnn {} history)
+          m (cv/blank 40 30 0 0 0)
+          run (fn [t media] (:observation (process m {:generation 1 :frame-id t :acquired-ms t :source-ms media})))]
+      (try
+        (check (not (:reset? (run 100 0))))
+        (check (= 2 (count @history)))
+        (check (:reset? (run 200 50000)))
+        (check (= [200] (map :acquired-ms @history)))
+        (finally (cv/release! m))))
     (println "traffic passed")))
