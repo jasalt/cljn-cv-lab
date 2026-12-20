@@ -74,3 +74,33 @@ Same cycle, labels, tracker and matching rule. Core ML fp16, every third frame, 
 - 960 is the best trade-off here: 8 of 10 with 2 false events. 1280 doubles the false events with no extra strict hits. 640 loses one more event.
 - Moving from PyTorch fp32 to Core ML fp16 at 1280 cost one hit and added three false events. With 10 labels this is within noise, but I cannot claim parity.
 - Not measured: Core ML with the NMS step baked in, 2-feed accuracy, daytime or rain, and real capture-to-count latency.
+
+## Native Core ML detector (no Python)
+
+`cvlab/detect-objects` with `:model "yolo11s-960-fp16.mlpackage@ne"` (`native/cvlab/mac_coreml.mm`, letterbox/decode/per-class NMS in `cvlab.cpp`). `bb run coreml-bench target/recordings/fixture-1/fnn.ts 40 ...`: 40 frames one second apart, whole `detect-objects` call (resize, Core ML, decode, NMS), conf 0.25, 1280×720 frames.
+
+| Detector | p50 | p95 | fps | objects/frame |
+|---|---:|---:|---:|---:|
+| YOLOv4-tiny, OpenCV DNN, 640 | 18.3 ms | 19.8 ms | 54.7 | 1.35 |
+| YOLO11s fp16 960, GPU | 26.3 ms | 27.5 ms | 38.0 | 5.62 |
+| YOLO11s fp16 960, Neural Engine, alone | ≈24 ms | – | ≈42 | – |
+| both at once (one worker each) | NE 23.7 ms, GPU 26.3 ms | 25.4 / 27.2 | 42.6 + 37.9 | – |
+
+- Native timing matches the `coremltools` timing (25 and 23 ms): the extra resize and decode are small.
+- YOLOv4-tiny is faster per frame in this run (18 ms), but it finds about a quarter as many objects per frame (1.35 vs 5.6; many are small or distant, not necessarily correct, since the 5.6 is unchecked for false positives).
+- The two engines in parallel give about 80 fps total, so one feed per engine has headroom.
+
+**Neural Engine under nono.** A first native run took 152 ms on `@ne`. Core ML printed `MILCompilerForANE error: failed to compile ANE model ... sandboxExtension ... Bad argument` and fell back. My first version cached the compiled `.mlmodelc` beside the package in `target/models`. The same compiled model from the session temp dir ran in 24 ms, and a copy under `target/models` again ran in 153 ms. So the ANE compiler service can read the temp dir (granted by `pi-ane`) but not the project tree. The loader now compiles into the temp dir on each start (a few seconds). The `E5RT` line is still printed once at start from a different step, but the run is fast. I did not find which step prints it. The `ANECompilerService` `file-read-xattr` denial seen earlier is a likely cause; no rule was added.
+
+**Accuracy on the labeled night cycle, native path**, same labels/tracker/matcher, stride 3, 1200 frames:
+
+| | strict hits | strict false | any-vehicle hits | any-vehicle false |
+|---|---:|---:|---:|---:|
+| native Core ML fp16 960 | 9/10 | 2 | 9/10 | 2 |
+| Python Core ML fp16 960 | 8/10 | 2 | 8/10 | 2 |
+| PyTorch fp32 1280 | 9/10 | 5 | 10/10 | 4 |
+| YOLOv4-tiny 960 (in repo) | 5/10 | 2 | – | – |
+
+Native and Python differ by one event, which is noise at n=10 (the pipeline differs: per-class NMS, bilinear letterbox). The false events are 119.0 s `-` truck and 197.0 s `+` car, the same as the Python run: tracker double counts, not detector misses. One missed label (196.5 s). Replay speed: 2310 frames (stride 3) in 61 s, about 38 fps including tracking and decode, on `@ne` alone.
+
+Still unmeasured: daytime and rain, the two feeds at once through the traffic window, and crowd models (`12o`).

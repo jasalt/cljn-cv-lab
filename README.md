@@ -296,6 +296,24 @@ umbrella-covered crowd seen from above is mostly missed: tiny YOLO was
 trained on street-level photos. Detection runs on the worker thread, so a
 slow step lowers the frame rate without freezing the window.
 
+**Core ML detector (macOS, optional).** `detect-objects` and the traffic
+`:detector` map take `:model "yolo11s-960-fp16.mlpackage@ne"`: a Core ML
+YOLOv8/YOLO11 package (relative to `$CVLAB_MODELS` or absolute) and, after
+`@`, the compute units `ne` (Neural Engine), `gpu`, `cpu` or `all`. The
+package fixes its square input size, so `:input-width` is ignored. Letterbox,
+decode and per-class NMS are native; the same class ids and result shape come
+back. Export with Ultralytics, one file per size, fp16 (fp32 is 3-5x slower on
+the Neural Engine): `YOLO("yolo11s.pt").export(format="coreml", imgsz=960,
+half=True)`, then move it to the models directory. Each (directory, model) loads
+once with its own lock, so a `@ne` and a `@gpu` model run in parallel (one feed
+each: `bb run coreml-bench <video> 40 <model@ne> <model@gpu>`).
+
+Under nono the Neural Engine needs the `pi-ane` profile; without it, or if the
+compiled model sits where the ANE compiler service cannot read it, Core ML
+silently falls back to a slower path (about 150 ms instead of 24 ms at 960;
+the library prints an `E5RT ... failed to compile ANE model` line). The library
+therefore compiles each package into the temporary directory at load.
+
 ## Mat handles and a benchmark
 
 Frames are `cv::Mat` resource handles (`native/cvlab/mat_handle.hpp`, shaped
