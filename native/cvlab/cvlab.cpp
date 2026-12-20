@@ -5,6 +5,8 @@
 #include <opencv2/imgproc.hpp>
 #include <opencv2/objdetect.hpp>
 #include <opencv2/dnn.hpp>
+#include <opencv2/calib3d.hpp>
+#include <opencv2/features2d.hpp>
 #include <opencv2/videoio.hpp>
 #include <opencv2/core/utils/logger.hpp>
 
@@ -63,6 +65,7 @@ namespace cvlab
     struct source
     {
       virtual ~source() = default;
+      virtual double position() { return -1; }
       // False when no frame is available.
       virtual bool read(cv::Mat &out) = 0;
       std::mutex m; // one reader at a time per source
@@ -121,6 +124,7 @@ namespace cvlab
     {
       cv::VideoCapture cap;
       bool loop;
+      double position() override { return cap.get(cv::CAP_PROP_POS_MSEC); }
       capture_source(cv::VideoCapture c, bool loop) : cap{ std::move(c) }, loop{ loop } {}
       bool read(cv::Mat &out) override
       {
@@ -390,6 +394,57 @@ namespace cvlab
       throw std::runtime_error{ "cvlab: source " + std::to_string(id) + " has no frame" };
     }
     return f;
+  }
+
+  double position_ms(long long id)
+  {
+    auto s = find(id);
+    std::lock_guard l{ s->m };
+    return s->position();
+  }
+
+  std::vector<double> homography(std::vector<double> const &pairs)
+  {
+    if(pairs.size() < 16 || pairs.size() % 4) throw std::runtime_error("need four or more point pairs");
+    std::vector<cv::Point2d> a, b;
+    for(size_t i = 0; i < pairs.size(); i += 4)
+    {
+      a.emplace_back(pairs[i], pairs[i+1]);
+      b.emplace_back(pairs[i+2], pairs[i+3]);
+    }
+    auto h = cv::findHomography(a, b, cv::RANSAC, 4);
+    if(h.empty() || !cv::checkRange(h) || std::abs(cv::determinant(h)) < 1e-12)
+      throw std::runtime_error("invalid landmark geometry");
+    return {h.begin<double>(), h.end<double>()};
+  }
+
+  // Maximum corner displacement in pixels; lack of evidence also disables fusion.
+  double reference_drift(cv::Mat const &frame, std::string const &path)
+  {
+    auto ref = cv::imread(path, cv::IMREAD_GRAYSCALE);
+    if(ref.empty() || ref.size() != frame.size()) return -1;
+    auto orb = cv::ORB::create(1500);
+    std::vector<cv::KeyPoint> a, b;
+    cv::Mat da, db;
+    orb->detectAndCompute(ref, cv::noArray(), a, da);
+    orb->detectAndCompute(frame, cv::noArray(), b, db);
+    if(da.empty() || db.empty()) return -1;
+    std::vector<cv::DMatch> matches;
+    cv::BFMatcher(cv::NORM_HAMMING, true).match(da, db, matches);
+    std::vector<cv::Point2f> p, q;
+    for(auto const &m : matches) if(m.distance < 45)
+    {
+      p.push_back(a[m.queryIdx].pt);
+      q.push_back(b[m.trainIdx].pt);
+    }
+    if(p.size() < 20) return -1;
+    cv::Mat mask;
+    auto h = cv::findHomography(p, q, cv::RANSAC, 3, mask);
+    if(h.empty() || cv::countNonZero(mask) < 20) return -1;
+    float w = frame.cols, t = frame.rows;
+    std::vector<cv::Point2f> corners{{0,0},{w,0},{w,t},{0,t}}, mapped;
+    cv::perspectiveTransform(corners, mapped, h);
+    return cv::norm(corners, mapped, cv::NORM_INF);
   }
 
   cv::Mat mat_gray(cv::Mat const &m)

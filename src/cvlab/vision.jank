@@ -53,6 +53,15 @@
   (native #(cpp/cvlab.close (cpp/cast cpp/long (numeric! :source id))) {:op :close :source id})
   nil)
 
+(defn position-ms [id]
+  (native #(cpp/cvlab.position_ms (cpp/cast cpp/long id)) {:source id}))
+
+(defn homography [pairs]
+  (native #(cpp/cvlab.homography (mapv double (apply concat pairs))) {:op :homography}))
+
+(defn reference-drift [frame path]
+  (native #(cpp/cvlab.reference_drift frame (str path)) {:op :reference-drift}))
+
 (defn open-count [] (native #(cpp/cvlab.open_count) {:op :open-count}))
 
 (defn camera-names

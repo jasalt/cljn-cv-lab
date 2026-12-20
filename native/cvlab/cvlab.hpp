@@ -29,6 +29,9 @@ namespace cvlab
   int open_count();
   // Next frame as a new Mat (8-bit, BGR or gray).
   cv::Mat grab_mat(long long id);
+  double position_ms(long long id); // owner only, after grab; negative if unavailable
+  std::vector<double> homography(std::vector<double> const &pairs);
+  double reference_drift(cv::Mat const &frame, std::string const &path);
   // Ops never modify their input; each returns a new Mat.
   cv::Mat mat_gray(cv::Mat const &m);
   cv::Mat mat_blur(cv::Mat const &m, int k);

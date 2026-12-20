@@ -54,7 +54,7 @@
   (compile! (str "target/" (env/lib-name "cvlab")) "native/cvlab/cvlab.cpp"
             (when (macos?) ["native/cvlab/mac_camera.mm"])
             (concat (mac-camera-flags)
-                    ["-lopencv_imgproc" "-lopencv_videoio" "-lopencv_objdetect" "-lopencv_imgcodecs" "-lopencv_dnn"]
+                    ["-lopencv_imgproc" "-lopencv_videoio" "-lopencv_objdetect" "-lopencv_imgcodecs" "-lopencv_dnn" "-lopencv_calib3d" "-lopencv_features2d"]
                     (cascades-flag)))
   (when (= :qt flavour)
     (compile! (str "target/" (env/lib-name "cvlab_qt")) "native/cvlab/qt_bridge.cpp"
