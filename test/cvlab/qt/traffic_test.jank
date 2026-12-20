@@ -10,7 +10,7 @@
           (qt/later! 1500
             (fn []
               (reset! ok (and (= 2 (cv/open-count))
-                              (every? #(and (pos? (:frames @(:state %))) (seq @(:history %))) (vals @contexts))))
+                              (every? #(and (pos? (:frames @(:state %))) (seq (:frames @(:history %)))) (vals @contexts))))
               (qt/stop!)))))
       (finally (app/shutdown! contexts)))
     (when-not (and @ok (zero? (cv/open-count)) (= base (cv/live-count)))

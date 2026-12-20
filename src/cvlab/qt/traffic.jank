@@ -21,8 +21,8 @@
 
 (defn- pane! [parent camera config]
   (let [column (qt/make :QWidget {:layout :vbox :stretch 1} parent)
-        history (atom [])
-        ctx (engine/make {:timestamps? true :make-process #(traffic/processor camera config history)})
+        history (atom {})
+        ctx (engine/make {:timestamps? true :make-process #(traffic/processor camera config history %)})
         title (name camera)
         _ (qt/make :QLabel {:text title} column)
         view (canvas/make (fn [_ w h] (draw ctx config w h))
@@ -31,12 +31,12 @@
         retry (qt/make :QPushButton {:text "Reconnect"} column)
         start (fn []
                 (when (zero? (:active @(:state ctx)))
-                  (reset! history []) (engine/start! ctx (:source config))))]
+                  (engine/start! ctx (:source config))))]
     (qt/on! retry :clicked
             (fn []
               (engine/cancel! ctx)
               (engine/drop-current! ctx)
-              (reset! history [])
+              (reset! history {})
               (qt/set! retry :enabled false)
               (letfn [(restart []
                         (when (qt/alive? retry)
@@ -68,7 +68,7 @@
         (letfn [(tick []
                   (when (qt/alive? status)
                     (when (or (nil? @worker) (realized? @worker))
-                      (let [f @(:history (:fnn @contexts)) a @(:history (:ann @contexts))]
+                      (let [f (traffic/frames @(:history (:fnn @contexts))) a (traffic/frames @(:history (:ann @contexts)))]
                         (reset! worker
                           (future
                             (let [lag (or (:offset-ms config)

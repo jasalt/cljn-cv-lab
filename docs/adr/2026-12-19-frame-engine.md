@@ -10,7 +10,8 @@
 `engine/make` returns independent state, current frame, pipeline, notification
 and FPS atoms. Existing lab arities use `default-context`; its `process` remains
 REPL-redefinable. Explicit contexts accept a `[frame stamp]` processor or a
-`:make-process` factory that resets local state on each start. Each stamp has
+`:make-process` factory, called with the new generation, that resets local
+state on each start. Each stamp has
 `:generation`, `:frame-id` and `:acquired-ms`, the monotonic clock read when the
 frame is grabbed and before it waits for inference. `:timestamps?` adds
 `:source-ms`, the media position, or nil when the backend reports none.

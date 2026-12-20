@@ -1,5 +1,5 @@
 (ns cvlab.traffic-test
-  (:require [cvlab.traffic :as traffic] [cvlab.fusion :as fusion] [cvlab.vision :as cv]))
+  (:require [cvlab.engine :as engine] [cvlab.traffic :as traffic] [cvlab.fusion :as fusion] [cvlab.vision :as cv]))
 
 (defn check [v] (when-not v (throw (ex-info "traffic assertion failed" {}))))
 (def zone [[0 0] [1 0] [1 1] [0 1]])
@@ -39,14 +39,38 @@
       (check (traffic/discontinuity? s (next-s {:acquired-ms 20000})))
       (check (traffic/discontinuity? s (next-s {:source-ms 0})))
       (check (traffic/discontinuity? s (next-s {:source-ms 60000}))))
-    (let [history (atom [{:acquired-ms 0 :stale true}])
-          process (traffic/processor :fnn {} history)
+    (let [history (atom {:generation 0 :frames [{:acquired-ms 0 :stale true}]})
+          old (traffic/processor :fnn {} history 1)
+          process (traffic/processor :fnn {} history 2)
           m (cv/blank 40 30 0 0 0)
-          run (fn [t media] (:observation (process m {:generation 1 :frame-id t :acquired-ms t :source-ms media})))]
+          stamp (fn [g t media] {:generation g :frame-id t :acquired-ms t :source-ms media})
+          run (fn [t media] (:observation (process m (stamp 2 t media))))]
       (try
+        (check (= {:generation 2 :frames []} @history))
         (check (not (:reset? (run 100 0))))
-        (check (= 2 (count @history)))
+        (check (= [100] (map :acquired-ms (traffic/frames @history))))
+        ;; A retired generation finishing a slow frame must not write.
+        (old m (stamp 1 150 0))
+        (check (= [100] (map :acquired-ms (traffic/frames @history))))
         (check (:reset? (run 200 50000)))
-        (check (= [200] (map :acquired-ms @history)))
+        (check (= [200] (map :acquired-ms (traffic/frames @history))))
         (finally (cv/release! m))))
+    ;; Restart through the engine while the old worker is mid-frame.
+    (let [history (atom {}) base (cv/live-count)
+          ctx (engine/make {:make-process
+                            (fn [g] (let [f (traffic/processor :fnn {} history g)]
+                                      (fn [m s] (cv/sleep-ms 60) (f m s))))})
+          until (fn [ok?] (loop [left 500]
+                            (when-not (ok?) (check (pos? left)) (cv/sleep-ms 10) (recur (dec left)))))]
+      (try
+        (engine/start! ctx {:kind :pattern :width 32 :height 24})
+        (until #(seq (traffic/frames @history)))
+        (engine/start! ctx {:kind :pattern :width 32 :height 24})
+        (until #(and (= 1 (:active @(:state ctx))) (seq (traffic/frames @history))))
+        (cv/sleep-ms 150)
+        (check (= 2 (:generation @history)))
+        (check (every? #(= 2 (:generation %)) (traffic/frames @history)))
+        (finally (engine/shutdown! ctx)))
+      (check (zero? (cv/open-count)))
+      (check (= base (cv/live-count))))
     (println "traffic passed")))

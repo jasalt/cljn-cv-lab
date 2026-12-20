@@ -103,8 +103,9 @@
 (defn start!
   ([spec] (start! default-context spec))
   ([ctx spec]
-   (let [s (:state ctx) worker {:slot (atom nil) :generation (inc (:generation @s))
-                                :process (if-let [factory (:make-process ctx)] (factory) (:process ctx))}]
+   (let [s (:state ctx) generation (inc (:generation @s))
+         worker {:slot (atom nil) :generation generation
+                 :process (if-let [factory (:make-process ctx)] (factory generation) (:process ctx))}]
      (swap! s #(-> % (update :active inc) (assoc :generation (:generation worker)
                     :worker worker :spec spec :error nil :drop? false)))
      (future

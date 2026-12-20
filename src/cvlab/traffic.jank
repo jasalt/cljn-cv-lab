@@ -66,16 +66,26 @@
            (neg? dt) (> dt max-gap-ms)
            (and a b (or (< b a) (> (- b a) (+ dt max-gap-ms)))))))))
 
-(defn processor [camera config history]
-  ;; One closure per worker generation; never put native handles in history.
+(defn frames "Observations in a history atom's value." [h] (:frames h []))
+
+(defn- own! [history generation f]
+  ;; Only the generation that owns history may change it; a retired worker
+  ;; finishing a slow frame leaves the new generation's history untouched.
+  (swap! history #(if (= generation (:generation %)) (update % :frames f) %)))
+
+(defn processor
+  "Per-start processor. Claims history for generation, discarding older
+   observations. Never put native handles in history."
+  [camera config history generation]
   ;; Times are :acquired-ms, the shared monotonic clock; :source-ms only
   ;; detects media resets and is never compared across cameras.
+  (reset! history {:generation generation :frames []})
   (let [tracker (atom {}) last-check (atom nil) previous (atom nil)]
     (fn [frame stamp]
       (let [size (cv/size frame) t (:acquired-ms stamp)
             reset? (discontinuity? @previous stamp)
             _ (reset! previous stamp)
-            _ (when reset? (reset! tracker {}) (reset! last-check nil) (reset! history []))
+            _ (when reset? (reset! tracker {}) (reset! last-check nil) (own! history generation (constantly [])))
             {:keys [reference masks detector record]} config
             _ (when (and reference (>= (- t (:time @last-check -5000)) 5000))
                 (reset! last-check {:time t :valid? (<= 0 (cv/reference-drift frame reference) 12)}))
@@ -84,7 +94,7 @@
                        :reset? reset? :objects (prepare objects size masks))
             state (swap! tracker advance obs config) latest (:latest state)]
         (when record (spit record (str (pr-str obs) "\n") :append true))
-        (swap! history (fn [xs] (conj (vec (drop-while #(< (:acquired-ms %) (- t 90000)) xs)) latest)))
+        (own! history generation (fn [xs] (conj (vec (drop-while #(< (:acquired-ms %) (- t 90000)) xs)) latest)))
         {:frame frame :stats (select-keys state [:now :totals]) :observation latest
          :shapes (mapv #(assoc (p/object-shape %) :label (str (name (:class %)) " #" (:local-id %)))
                        (:objects latest))}))))
