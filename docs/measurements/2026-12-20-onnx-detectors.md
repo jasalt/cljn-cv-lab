@@ -42,3 +42,35 @@ No tested model counts the crowd. Lowering the threshold lets YOLOX-m reach 14 p
 - Vehicle counting is plausible with a small modern detector, not only a 250 MB Darknet model. This is the best lead, but it still needs a daytime and rainy vehicle fixture and a native decoder or ONNX path in the engine. YOLOX ONNX loaded in Python OpenCV 4.9 with custom decoding (`yolox.py`). I have not tried it in the repository's native OpenCV 4.13 build, and Ultralytics exports would need different decoding.
 - Pedestrian totals stay out of scope until a crowd model is tried.
 - No repository code changed; the default detector is still YOLOv4-tiny.
+
+## Apple hardware timings (YOLO11s, Core ML)
+
+M1 Pro, run under nono with the `pi-ane` profile (GPU, IOSurface, Neural Engine clients). Random-image input, 40 predictions after warm-up, `coremltools` `predict`, one process unless stated. Square input; the scripts are in `bench/onnx-experiments/` (`cu2.py`, `cpuuse.py`).
+
+| Export / compute units | 640 | 960 | 1280 |
+|---|---:|---:|---:|
+| fp32, GPU | 13 ms | 27 ms | 42 ms |
+| fp32, Neural Engine | 43 ms | 103 ms | 176 ms |
+| **fp16, GPU** | 13 ms | 25 ms | 40 ms |
+| **fp16, Neural Engine** | **8 ms** | **23 ms** | **35 ms** |
+
+- The Neural Engine needs an fp16 export: fp32 runs 3–5× slower on it.
+- With fp16, GPU and Neural Engine are about equal at 960 and 1280. The Neural Engine is faster at 640.
+- **Running both at once costs almost nothing.** One process on each engine gave 13/9 ms at 640, 26/25 ms at 960 and 41/40 ms at 1280, against 13/8, 25/23 and 40/35 alone. That is about 80 fps combined at 960.
+- **CPU use is small.** At 960, 8 s of back-to-back predictions: CPU-only 18 fps using 182% of a core (101 CPU-ms/frame); GPU 40 fps at 26% of a core (6.4 CPU-ms/frame); Neural Engine 43 fps at 32% (7.4 CPU-ms/frame). Either accelerator leaves the CPU free for capture, tracking and UI. These figures are for the `predict` call only, not the Python pre- and post-processing.
+- Earlier "NE 40 ms at 640" in the conversation was wrong. My export loop had overwritten one package, so those runs were all 1280.
+
+### Accuracy of the Core ML fp16 export on the labeled night cycle
+
+Same cycle, labels, tracker and matching rule. Core ML fp16, every third frame, all three run at once (so latency is inflated and includes Python):
+
+| Width | Strict hits | Strict false | Any-vehicle hits | Any-vehicle false | Replay median |
+|---|---:|---:|---:|---:|---:|
+| 640 | 7 | 2 | 8 | 1 | 17 ms |
+| 960 | 8 | 2 | 8 | 2 | 62 ms |
+| 1280 | 8 | 8 | 9 | 7 | 62 ms |
+| PyTorch fp32 1280 (earlier) | 9 | 5 | 10 | 4 | – |
+
+- 960 is the best trade-off here: 8 of 10 with 2 false events. 1280 doubles the false events with no extra strict hits. 640 loses one more event.
+- Moving from PyTorch fp32 to Core ML fp16 at 1280 cost one hit and added three false events. With 10 labels this is within noise, but I cannot claim parity.
+- Not measured: Core ML with the NMS step baked in, 2-feed accuracy, daytime or rain, and real capture-to-count latency.
