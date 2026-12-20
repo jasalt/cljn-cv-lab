@@ -107,15 +107,16 @@
   (mapv #(assoc % :kind :rect :label "face" :color "#ffcc00")
         (cv/detect-faces img {:min-neighbors (or min-neighbors 3)})))
 
+(defn object-shape [{:keys [class] :as o}]
+  (assoc o :kind :rect :label (name class) :color (get object-colors class)))
+
 (defmethod annotate :objects [img {:keys [size conf]}]
-  (mapv (fn [{:keys [class] :as o}]
-          (-> (select-keys o [:x :y :width :height])
-              (assoc :kind :rect :label (name class) :color (get object-colors class))))
+  (mapv object-shape
         (cv/detect-objects img {:input-width (* 32 (or size 20))
                                 :min-confidence (/ (or conf 25) 100.0)})))
 
 (defn run
-  "Run the enabled steps over img. Returns {:frame handle :shapes [...]}.
+  "Run the enabled steps over img. Returns {:frame handle :shapes [...] :objects [...]}, with one inference per detector.
    :frame is img itself when no step changed it, else a new handle. img is
    never released here (the caller owns it); intermediates are released at
    once, also when a step throws."
@@ -125,7 +126,8 @@
     (try
       (loop [[s & more] steps shapes []]
         (if (nil? s)
-          {:frame @cur :shapes shapes}
+          {:frame @cur :shapes shapes
+           :objects (mapv #(dissoc % :kind :label :color) (filter :class shapes))}
           (if (on? s)
             (let [[shapes out] (errors/translate
                                #(vector (into shapes (annotate @cur s)) (step @cur s))
