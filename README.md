@@ -65,6 +65,15 @@ OpenCV 4.13, Qt 6.12), including the AOT `qt.main` binary. The `imgui`
 flavour needs a `gl` pkg-config entry, which macOS does not provide
 (OpenGL comes as a framework); it remains Linux-only for now.
 
+Inside the [nono](https://nono.sh) sandbox on macOS, `bb` needs
+`security.ipc_mode: "full"` (allows POSIX semaphores for GraalVM native-image
+binaries). Drawing a Qt window on the display also needs the unsafe seatbelt
+rule `(allow iokit-open (iokit-user-client-class "IOSurfaceRootUserClient"))`,
+or startup fails with a `qt.qpa.backingstore.iosurface: Failed to lock
+QIOSurfaceGraphicsBuffer ... -536870206` error; GPU access is optional. See
+[the cljn-qt profile](https://github.com/jasalt/cljn-qt#running-under-nono-on-macos)
+for the profile and launch command.
+
 `nix develop` provides Babashka and the compiler, and sets `CLJN_QT_SRC`,
 `JANK_IMGUI_SRC` and `CVLAB_IMGUI_SRC` to the pinned sources in the Nix store.
 The shell follows ClojureNative's nixpkgs revision for Qt, OpenCV and Mesa.
