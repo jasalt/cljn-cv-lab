@@ -5,6 +5,20 @@
 - Parent: [gui-shells-and-shared-core](2026-12-19-gui-shells-and-shared-core.md)
 - Depends on: [toolkit-free-native-layer](2026-12-19-toolkit-free-native-layer.md)
 
+## Amendment — multiple contexts and opt-in live capture
+
+`engine/make` returns independent state, current frame, pipeline, notification
+and FPS atoms. Existing lab arities use `default-context`; its `process` remains
+REPL-redefinable. Explicit contexts accept a `[frame stamp]` processor or a
+`:make-process` factory that resets local state on each start. `:timestamps?`
+adds media position to the monotonic acquisition stamp.
+
+With `:live? true` the source owner continuously replaces one raw-frame slot;
+a consumer takes that handle before processing. Both raw and display slots
+release displaced handles. The owner closes the source and waits for the
+consumer before retiring. The UI remains the sole owner of `current`.
+Files, patterns and existing lab sources keep the single-worker path.
+
 ## Context
 
 `cvlab.main` mixes the frame loop with Qt. The loop parts are
