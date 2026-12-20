@@ -3,11 +3,11 @@
     "cljn-qt": {
       "flake": false,
       "locked": {
-        "lastModified": 1797711511,
-        "narHash": "sha256-7P47V7my/Duc3OgPNR6ja77DNdUDOkUwnGiO6Li0zK4=",
+        "lastModified": 1797757910,
+        "narHash": "sha256-DyROnCgj3mBzCHsMZXKG0FNmNJV9bgCquIkRFfXDNdc=",
         "ref": "refs/heads/master",
-        "rev": "9a392e974e91a6ba064a739594a8a7328ee53826",
-        "revCount": 397,
+        "rev": "02ea09f62117f731b1376b57a1de1e58676545a7",
+        "revCount": 399,
         "type": "git",
         "url": "file:../cljn-qt"
       },
