@@ -45,3 +45,19 @@ bb run replay.main config.edn fnn target/cycle.edn
 The [supplied rainy FNN still](../img/multicam-fnn-0s.jpg) shows dense umbrella queues and a white advertising truck. Resized to 1280×720 and encoded as a single MJPEG frame, YOLOv4-tiny at 0.25 found 0, 0, 0, 1 and 0 people at widths 416, 640, 960, 1280 and 1600 respectively. At 1280 the truck was labeled **bus** (0.499); the truck-class boxes at 960, 1280 and 1600 were elsewhere.
 
 A second check used nine overlapping 640×360 MJPEG crops starting at x = 0/320/640 and y = 0/180/360. At widths 416/640/960 the raw person detections summed to 0/3/1 across all crops, before deduplication. At 640 the central crop still labeled the truck as a bus (0.344). Neither increased width nor nine passes recovered the crowd. This single image rejects those settings as a solution for this scene, not as a general model comparison.
+
+## Full YOLOv4 on the same cycle
+
+Same labels, config, stride and matching rule. Weights and cfg: AlexeyAB darknet `yolov4.cfg` at the pinned commit and the `darknet_yolo_v4_pre` release `yolov4.weights` (257 MB). Tried by pointing `CVLAB_MODELS` at a directory whose `yolov4-tiny.*` names link to the full files; no code change, and the repository default is still the tiny model.
+
+| Detector, width | Hits / 10 | False events | Missed |
+|---|---:|---:|---|
+| tiny 640 | 1 | 4 | 9 |
+| tiny 960 | 5 | 2 | 5 |
+| YOLOv4 640 | 8 | 3 | 114.2 s car, 122.2 s truck |
+| YOLOv4 960 | 9 | 2 | 114.2 s car |
+
+- Of the three YOLOv4-640 false events, two come from one taxi at 111.1 and 111.9 s, a car track and then a `person` track. One is a car at 207.7 s that duplicates the truck. At 960, one false event is the same taxi again at 112.9 s and the other is the truck also reported as a bus at 207.5 s. So the false events here are track splits and class flips on correctly seen vehicles, not phantom vehicles.
+- Cost: the two full-night replays (2310 frames each, every third frame) ran concurrently with each other on the M1 Pro and took roughly 10 and 20 minutes. That is about 0.25 s and 0.5 s per processed frame and about 4 and 2 fps per feed, not real time. Not measured in isolation.
+- **Crowds are still not detected.** On the rainy still, full YOLOv4 found 2 people at widths 640 and 960 and none at 1280. On four native-resolution crops of the umbrella crowd it found 0–1. A different model family or a density estimator is required for pedestrian counts, not a bigger Darknet.
+- This is one cycle with 10 labeled events. It shows the model is much better for vehicles, not what accuracy to expect in daylight or rain.
