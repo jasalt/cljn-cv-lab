@@ -48,6 +48,10 @@ extern char **environ;
 // rather than whatever uniqueID sorting puts first.
 int cvlab_camera_remap(int index);
 std::vector<std::string> cvlab_camera_names();
+// mac_coreml.mm: Core ML model loading and raw prediction (see detect_coreml).
+void *cvlab_coreml_load(std::string const &path, std::string const &units, int &size);
+void cvlab_coreml_free(void *handle);
+void cvlab_coreml_predict(void *handle, uint8_t const *bgra, std::vector<float> &out, int &rows, int &cols);
 #endif
 
 namespace cvlab
@@ -712,8 +716,130 @@ namespace cvlab
     return std::string{ "target/models" };
   }
 
-  cv::Mat detect_objects(cv::Mat const &m, std::string const &dir, int input_width, double min_confidence)
+#ifdef __APPLE__
+  namespace
   {
+    struct coreml_detector
+    {
+      std::mutex m; // one prediction at a time per model; separate models run in parallel
+      void *handle{};
+      int size{};
+      ~coreml_detector() { cvlab_coreml_free(handle); }
+    };
+    std::mutex coreml_m;
+    std::unordered_map<std::string, std::shared_ptr<coreml_detector>> coreml_models;
+
+    std::shared_ptr<coreml_detector> load_coreml(std::string const &dir, std::string const &spec)
+    {
+      std::lock_guard l{ coreml_m };
+      auto &slot{ coreml_models[dir + "\n" + spec] };
+      if(!slot)
+      {
+        auto const at{ spec.find('@') };
+        auto const file{ spec.substr(0, at) };
+        auto const units{ at == std::string::npos ? std::string{ "all" } : spec.substr(at + 1) };
+        auto const path{ std::filesystem::path{ file }.is_absolute() ? file : dir + "/" + file };
+        auto d{ std::make_shared<coreml_detector>() };
+        try
+        {
+          d->handle = cvlab_coreml_load(path, units, d->size);
+        }
+        catch(...)
+        {
+          coreml_models.erase(dir + "\n" + spec);
+          throw;
+        }
+        slot = std::move(d);
+      }
+      return slot;
+    }
+
+    // YOLOv8/YOLO11 export: output [4 + classes, anchors], rows cx cy w h then
+    // class scores. The frame is letterboxed (aspect kept, grey 114 padding) into
+    // the model's square input; boxes are mapped back to frame pixels.
+    cv::Mat detect_coreml(cv::Mat const &m, std::string const &dir, std::string const &spec, double min_confidence)
+    {
+      auto const d{ load_coreml(dir, spec) };
+      cv::Mat bgr;
+      if(m.channels() == 1) cv::cvtColor(m, bgr, cv::COLOR_GRAY2BGR);
+      else bgr = m;
+      int const s{ d->size };
+      double const scale{ std::min(static_cast<double>(s) / bgr.cols, static_cast<double>(s) / bgr.rows) };
+      int const w{ std::max(1, static_cast<int>(std::lround(bgr.cols * scale))) };
+      int const h{ std::max(1, static_cast<int>(std::lround(bgr.rows * scale))) };
+      int const px{ (s - w) / 2 };
+      int const py{ (s - h) / 2 };
+      cv::Mat canvas(s, s, CV_8UC3, cv::Scalar::all(114));
+      cv::Mat resized;
+      cv::resize(bgr, resized, cv::Size{ w, h }, 0, 0, cv::INTER_LINEAR);
+      resized.copyTo(canvas(cv::Rect{ px, py, w, h }));
+      cv::Mat bgra;
+      cv::cvtColor(canvas, bgra, cv::COLOR_BGR2BGRA);
+
+      std::vector<float> out;
+      int rows{};
+      int cols{};
+      {
+        std::lock_guard l{ d->m };
+        cvlab_coreml_predict(d->handle, bgra.data, out, rows, cols);
+      }
+      if(rows < 5) throw std::runtime_error{ "cvlab: Core ML output has no class scores" };
+      int const classes{ rows - 4 };
+      std::vector<cv::Rect> boxes;
+      std::vector<float> scores;
+      std::vector<int> ids;
+      for(int i{}; i < cols; ++i)
+      {
+        int best{};
+        float conf{ out[static_cast<size_t>(4) * cols + i] };
+        for(int c{ 1 }; c < classes; ++c)
+        {
+          auto const v{ out[static_cast<size_t>(4 + c) * cols + i] };
+          if(v > conf) { conf = v; best = c; }
+        }
+        if(conf < min_confidence) continue;
+        float const cx{ out[i] };
+        float const cy{ out[static_cast<size_t>(cols) + i] };
+        float const bw{ out[static_cast<size_t>(2) * cols + i] };
+        float const bh{ out[static_cast<size_t>(3) * cols + i] };
+        auto const x0{ (cx - bw / 2 - px) / scale };
+        auto const y0{ (cy - bh / 2 - py) / scale };
+        boxes.emplace_back(static_cast<int>(std::lround(x0)), static_cast<int>(std::lround(y0)),
+                           static_cast<int>(std::lround(bw / scale)), static_cast<int>(std::lround(bh / scale)));
+        scores.push_back(conf);
+        ids.push_back(best);
+      }
+      // A car box must not suppress the person next to it: NMS per class.
+      std::vector<int> keep;
+      cv::dnn::NMSBoxesBatched(boxes, scores, ids, static_cast<float>(min_confidence), 0.45f, keep);
+      cv::Mat result(static_cast<int>(keep.size()), 6, CV_32S);
+      for(int i{}; i < result.rows; ++i)
+      {
+        auto const k{ static_cast<size_t>(keep[i]) };
+        auto const b{ boxes[k] & cv::Rect{ 0, 0, m.cols, m.rows } };
+        auto *row{ result.ptr<int>(i) };
+        row[0] = ids[k];
+        row[1] = static_cast<int>(std::lround(scores[k] * 1000));
+        row[2] = b.x;
+        row[3] = b.y;
+        row[4] = b.width;
+        row[5] = b.height;
+      }
+      return result;
+    }
+  }
+#endif
+
+  cv::Mat detect_objects(cv::Mat const &m, std::string const &dir, int input_width, double min_confidence, std::string const &model)
+  {
+    if(!model.empty())
+    {
+#ifdef __APPLE__
+      return detect_coreml(m, dir, model, min_confidence);
+#else
+      throw std::runtime_error{ "cvlab: Core ML models need macOS (model " + model + ")" };
+#endif
+    }
     auto const d{ load_detector(dir) };
     // Network input: about input_width wide, frame aspect, both multiples of 32.
     auto const r32{ [](double v) { return std::max(32, static_cast<int>(std::lround(v / 32)) * 32); } };

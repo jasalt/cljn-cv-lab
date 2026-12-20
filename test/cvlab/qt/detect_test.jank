@@ -55,6 +55,9 @@ inline bool save(long long id, QString const &path) { return jqt::widget(id)->gr
       (check "every class has a colour" (every? p/object-colors (vals cv/coco-classes)))
       (check "missing model throws" (re-find #"no YOLOv4-tiny model in /nope"
                                              (str (thrown #(cv/detect-objects blank {:dir "/nope"})))))
+      (check "missing Core ML model throws"
+             (re-find #"(no Core ML model at|need macOS)"
+                      (str (thrown #(cv/detect-objects blank {:model "nope.mlpackage@gpu"})))))
       (if-not (cpp/cvlab_detect_test.exists (str (cv/model-dir) "/yolov4-tiny.weights"))
         (println "detect-test: no model - object checks skipped (bb models)")
         (do

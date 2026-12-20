@@ -60,7 +60,13 @@ namespace cvlab
   // larger finds smaller objects, slower. Returns an N x 6 CV_32S Mat of
   // [class-id confidence*1000 x y w h] in m's pixel coordinates, all classes.
   // The model is loaded once per directory. Throws if it is missing.
-  cv::Mat detect_objects(cv::Mat const &m, std::string const &dir, int input_width, double min_confidence);
+  // model "" is that Darknet YOLOv4-tiny. Otherwise it is a Core ML YOLOv8/11
+  // package (macOS only), "<file>[@units]" relative to dir or absolute, units
+  // all|gpu|ne|cpu (default all). The package fixes its own square input size,
+  // so input_width is ignored; boxes and class ids come back in the same format.
+  // Each distinct (dir, model) is loaded once, with its own lock, so models
+  // on different engines (gpu, ne) run in parallel.
+  cv::Mat detect_objects(cv::Mat const &m, std::string const &dir, int input_width, double min_confidence, std::string const &model);
   int mat_int(cv::Mat const &m, int row, int col); // CV_32S element
   int mat_rows(cv::Mat const &m);
   // A solid 8-bit BGR frame, for tests and placeholders.

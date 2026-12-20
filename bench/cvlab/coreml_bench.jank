@@ -1,0 +1,51 @@
+(ns cvlab.coreml-bench
+  "Native detect-objects end to end (letterbox, Core ML, decode, NMS) on one
+   recording: each model alone, then one worker per engine at the same time.
+
+   bb run coreml-bench target/recordings/<x>/fnn.ts [frames] [model ...]
+   models default to YOLOv4-tiny, then yolo11s-960-fp16.mlpackage@gpu and @ne."
+  (:require [cvlab.vision :as cv]))
+
+(defn- now-ms [] (* 1000.0 (cv/now-seconds)))
+
+(defn- pct [xs p]
+  (let [v (vec (sort xs))] (if (seq v) (nth v (min (dec (count v)) (int (* p (count v))))) 0.0)))
+
+(defn- frames [path n]
+  (let [src (cv/open! {:kind :file :path path})]
+    (try
+      (vec (for [_ (range n)]
+             (let [m (cv/grab src)] (dotimes [_ 29] (cv/release! (cv/grab src))) m)))
+      (finally (cv/close! src)))))
+
+(defn- detect [m model]
+  (cv/detect-objects m (cond-> {:input-width 640 :min-confidence 0.25} model (assoc :model model))))
+
+(defn- alone [xs model]
+  (detect (first xs) model)
+  (let [runs (doall (for [m xs] (let [t (now-ms) o (detect m model)] [(- (now-ms) t) (count o)])))
+        ms (map first runs)]
+    (println (format "alone  {:<36} p50 {:>6.1f} ms  p95 {:>6.1f} ms  {:>5.1f} fps  objects/frame {:>5.2f}"
+                     (str (or model "yolov4-tiny (OpenCV DNN)")) (pct ms 0.5) (pct ms 0.95)
+                     (/ 1000.0 (pct ms 0.5)) (/ (reduce + (map second runs)) (double (count xs)))))))
+
+(defn- together [xs models seconds]
+  (let [stop (+ (now-ms) (* 1000 seconds))
+        run (fn [model] (future (loop [i 0 ms []]
+                                  (if (< (now-ms) stop)
+                                    (let [t (now-ms)] (detect (nth xs (mod i (count xs))) model)
+                                      (recur (inc i) (conj ms (- (now-ms) t))))
+                                    ms))))
+        rs (mapv deref (mapv run models))]
+    (doseq [[model ms] (map vector models rs)]
+      (println (format "both   {:<36} {:>5.1f} fps  p50 {:>6.1f} ms  p95 {:>6.1f} ms"
+                       model (/ (count ms) (double seconds)) (pct ms 0.5) (pct ms 0.95))))))
+
+(defn -main [& [path n & models]]
+  (let [n (or (some-> n parse-long) 30)
+        xs (frames path n)
+        models (or (seq models) [nil "yolo11s-960-fp16.mlpackage@gpu" "yolo11s-960-fp16.mlpackage@ne"])]
+    (try
+      (doseq [m models] (alone xs m))
+      (when (> (count (remove nil? models)) 1) (together xs (vec (remove nil? models)) 10))
+      (finally (doseq [m xs] (cv/release! m))))))

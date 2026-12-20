@@ -12,6 +12,7 @@
  "qt.traffic-test" {:ns cvlab.qt.traffic-test :flavour :qt :success "^traffic window passed$"}
  "bench"         {:ns cvlab.bench         :flavour :qt}
  "traffic-bench" {:ns cvlab.traffic-bench :flavour :qt}
+ "coreml-bench" {:ns cvlab.coreml-bench :flavour :qt}
  "qt.spike-test"    {:ns cvlab.qt.spike-test    :flavour :qt :success "^spike opencv ops, sources and errors passed$"}
  "engine-test" {:ns cvlab.engine-test :flavour :core :success "^engine frames, errors, sources, snapshot and leaks passed$"}
  "scene-test" {:ns cvlab.scene-test :flavour :core :success "^scene format, fit and validation passed$"}

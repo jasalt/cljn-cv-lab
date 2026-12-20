@@ -35,11 +35,14 @@
       (spit stamp inputs))))
 
 (defn- mac-camera-flags
-  "Camera index remapping needs AVFoundation; build it into libcvlab."
+  "Camera index remapping needs AVFoundation and the optional Core ML detector
+   needs CoreML; build both into libcvlab."
   []
   (when (macos?)
     (compile-object! "target/mac_camera.o" "native/cvlab/mac_camera.mm")
-    ["target/mac_camera.o" "-framework" "AVFoundation" "-framework" "Foundation"]))
+    (compile-object! "target/mac_coreml.o" "native/cvlab/mac_coreml.mm")
+    ["target/mac_camera.o" "target/mac_coreml.o"
+     "-framework" "AVFoundation" "-framework" "CoreML" "-framework" "CoreVideo" "-framework" "Foundation"]))
 
 (defn- cascades-flag
   "Bake in OpenCV's cascade directory so the binary works outside `nix develop`."
@@ -52,7 +55,7 @@
   (env/check!)
   (fs/create-dirs "target")
   (compile! (str "target/" (env/lib-name "cvlab")) "native/cvlab/cvlab.cpp"
-            (when (macos?) ["native/cvlab/mac_camera.mm"])
+            (when (macos?) ["native/cvlab/mac_camera.mm" "native/cvlab/mac_coreml.mm"])
             (concat (mac-camera-flags)
                     ["-lopencv_imgproc" "-lopencv_videoio" "-lopencv_objdetect" "-lopencv_imgcodecs" "-lopencv_dnn" "-lopencv_calib3d" "-lopencv_features2d"]
                     (cascades-flag)))
