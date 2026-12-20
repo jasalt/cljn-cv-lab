@@ -84,6 +84,20 @@ for the profile and launch command.
 `nix develop` provides Babashka and the compiler, and sets `CLJN_QT_SRC`,
 `JANK_IMGUI_SRC` and `CVLAB_IMGUI_SRC` to the pinned sources in the Nix store.
 The shell follows ClojureNative's nixpkgs revision for Qt, OpenCV and Mesa.
+### Shibuya traffic demo (Qt)
+
+```sh
+nix develop -c bb run traffic.main              # two synthetic sources, no network
+nix develop -c bb models                        # fetch YOLOv4-tiny
+nix develop -c bb run traffic.main traffic.edn  # two YouTube feeds; requires yt-dlp
+```
+
+This is a separate executable from `qt.main`. The starter config shows local
+tracks and counts with broadcast-logo masks. Its gate and zones are provisional,
+and fusion stays off until you provide reference images and matching road
+landmarks. See the [dual-camera plan](docs/dual-camera-plan.md) for calibration,
+alignment and field-validation requirements.
+
 ### YouTube source
 
 Pick *Youtube video / livestream* in the source combo, paste a URL into the

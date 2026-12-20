@@ -1,0 +1,18 @@
+(ns cvlab.qt.traffic-test
+  (:require [cljn-qt.core :as qt] [cvlab.qt.traffic :as app] [cvlab.vision :as cv]))
+
+(defn -main [& _]
+  (let [contexts (atom {}) ok (atom false) base (cv/live-count)]
+    (try
+      (qt/run!
+        (fn []
+          (app/ui app/demo contexts)
+          (qt/later! 1500
+            (fn []
+              (reset! ok (and (= 2 (cv/open-count))
+                              (every? #(and (pos? (:frames @(:state %))) (seq @(:history %))) (vals @contexts))))
+              (qt/stop!)))))
+      (finally (app/shutdown! contexts)))
+    (when-not (and @ok (zero? (cv/open-count)) (= base (cv/live-count)))
+      (throw (ex-info "traffic window failed" {})))
+    (println "traffic window passed")))

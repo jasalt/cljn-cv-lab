@@ -1,0 +1,90 @@
+(ns cvlab.qt.traffic
+  (:require [cljn-qt.core :as qt] [cvlab.qt.canvas :as canvas]
+            [cvlab.engine :as engine] [cvlab.traffic :as traffic] [cvlab.fusion :as fusion]
+            [cvlab.vision :as cv] [cvlab.scene :as scene] [cvlab.view-model :as vm]))
+
+(def demo {:fnn {:source engine/default-source} :ann {:source engine/default-source}})
+
+(defn- draw [ctx config w h]
+  (let [current @(:current ctx) obs (:observation current)
+        {:keys [width height]} (:size obs)
+        cmds (vm/frame-scene @(:state ctx) current w h)]
+    (if-not obs cmds
+      (let [{:keys [scale x y]} (scene/fit width height w h)
+            line (fn [color points]
+                   [:polyline color 2 (mapv (fn [[u v]] [(+ x (* scale width u)) (+ y (* scale height v))]) points)])]
+        (into cmds (concat (when (:gate config) [(line "#ffcc00" (:gate config))])
+                           (for [poly (cons (:zone config) (:masks config)) :when (seq poly)]
+                             (line "#b388ff" (conj poly (first poly))))
+                           (for [o (:objects obs) :when (> (count (:trail o)) 1)]
+                             (line "#00e5ff" (:trail o)))))))))
+
+(defn- pane! [parent camera config]
+  (let [column (qt/make :QWidget {:layout :vbox :stretch 1} parent)
+        history (atom [])
+        ctx (engine/make {:timestamps? true :make-process #(traffic/processor camera config history)})
+        title (name camera)
+        _ (qt/make :QLabel {:text title} column)
+        view (canvas/make (fn [_ w h] (draw ctx config w h))
+                          {:object-name title :minimum-size {:width 320 :height 240} :stretch 1} column)
+        label (qt/make :QLabel {:word-wrap true} column)
+        retry (qt/make :QPushButton {:text "Reconnect"} column)
+        start (fn []
+                (when (zero? (:active @(:state ctx)))
+                  (reset! history []) (engine/start! ctx (:source config))))]
+    (qt/on! retry :clicked
+            (fn []
+              (engine/cancel! ctx)
+              (engine/drop-current! ctx)
+              (reset! history [])
+              (qt/set! retry :enabled false)
+              (letfn [(restart []
+                        (when (qt/alive? retry)
+                          (if (pos? (:active @(:state ctx)))
+                            (qt/later! 100 restart)
+                            (do (start) (qt/set! retry :enabled true)))))]
+                (restart))))
+    (engine/set-notify! ctx
+      #(qt/later! 0 (fn []
+                     (when (and (qt/alive? view) (engine/take-latest! ctx))
+                       (canvas/update! view)
+                       (let [s @(:state ctx) result @(:current ctx)]
+                         (qt/set! label :text
+                           (or (:error s) (str (format "{:.1f} fps" (double (:fps s)))
+                                               "  Now " (pr-str (:now (:stats result)))
+                                               "  Crossings " (pr-str (:totals (:stats result)))
+                                               (when-not (:calibrated? (:observation result)) "  Uncalibrated")))))))))
+    (start)
+    (assoc ctx :history history)))
+
+(defn ui [config contexts]
+  (let [matrix (when (:pairs config) (cv/homography (:pairs config)))
+        win (qt/make :QWidget {:window-title "Shibuya traffic" :layout :vbox})
+        row (qt/make :QWidget {:layout :hbox :stretch 1} win)
+        status (qt/make :QLabel {:text "Local counts only"} win)]
+    (doseq [camera [:fnn :ann]] (swap! contexts assoc camera (pane! row camera (camera config))))
+    (when matrix
+      (let [worker (atom nil)]
+        (letfn [(tick []
+                  (when (qt/alive? status)
+                    (when (or (nil? @worker) (realized? @worker))
+                      (let [f @(:history (:fnn @contexts)) a @(:history (:ann @contexts))]
+                        (reset! worker
+                          (future
+                            (let [lag (or (:offset-ms config)
+                                          (fusion/estimate f a (:zone (:fnn config)) (:zone (:ann config))))
+                                  result (fusion/aligned f a lag matrix)
+                                  text (if result (str "ANN delay " lag " ms · delayed bus/truck pairs " (pr-str (:pairs result)))
+                                           "Local counts only · waiting for calibration and alignment")]
+                              (qt/later! 0 (fn [] (when (qt/alive? status) (qt/set! status :text text)))))))))
+                    (qt/later! 1000 tick)))] (tick))))
+    (qt/set! win :size {:width 1200 :height 520})
+    (qt/show! win) win))
+
+(defn shutdown! [contexts]
+  (doseq [ctx (vals @contexts)] (engine/cancel! ctx))
+  (doseq [ctx (vals @contexts)] (engine/shutdown! ctx)))
+
+(defn -main [& args]
+  (let [config (if-let [path (first args)] (read-string (slurp path)) demo) contexts (atom {})]
+    (try (qt/run! #(ui config contexts)) (finally (shutdown! contexts)))))
