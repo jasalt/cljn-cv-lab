@@ -11,6 +11,7 @@
   bench    (apply jank/run! "bench" *command-line-args*)
   fixtures (cvlab.fixtures/fetch!)
   models   (cvlab.models/fetch!)
+  record   {:requires ([cvlab.record :as record]) :task (apply record/record! *command-line-args*)}
   check:boundary (checks/boundary!)
   overlay:check {:requires ([cvlab.overlay :as overlay]) :task (overlay/check!)}
   overlay:status {:requires ([cvlab.overlay :as overlay]) :task (overlay/status!)}

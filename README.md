@@ -98,6 +98,11 @@ and fusion stays off until you provide reference images and matching road
 landmarks. See the [dual-camera plan](docs/dual-camera-plan.md) for calibration,
 alignment and field-validation requirements.
 
+To record both feeds at once for measurement (needs yt-dlp and ffmpeg), run
+`bb record traffic.edn 360`. It writes `fnn.ts` and `ann.ts`, plus `.edn`
+files with wall-clock start and stop, resolution and media start, under
+`target/recordings/<timestamp>/`. Recordings stay local.
+
 ### YouTube source
 
 Pick *Youtube video / livestream* in the source combo, paste a URL into the
