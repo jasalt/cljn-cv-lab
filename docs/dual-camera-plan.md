@@ -4,6 +4,15 @@
 
 Extend [cljn-cv-lab](https://github.com/jasalt/cljn-cv-lab/) from a single-camera OpenCV processing pipeline into a multi-camera scene analyzer capable of producing a unified representation of Shibuya Crossing from independently streamed, unsynchronized video feeds.
 
+
+Camera 1 (side view) https://www.youtube.com/watch?v=5B4LmH4JbnY:
+![Camera 1](./img/multicam-annnewsch-20s.jpg)
+
+Camera 2 (top view) https://www.youtube.com/watch?v=dfVK7ld38Ys:
+![Camera 2](./img/multicam-fnn-0s.jpg)
+
+Cameras may pan/zoom at times, screenshots are from the live feed. Camera 1 includes better audio feed (unused for now).
+
 Target capabilities:
 
 - Concurrent processing of multiple video sources.
