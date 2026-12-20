@@ -93,9 +93,10 @@ nix develop -c bb run traffic.main traffic.edn  # two YouTube feeds; requires yt
 ```
 
 This is a separate executable from `qt.main`. The starter config shows local
-tracks and counts with broadcast-logo masks. Its gate and zones are provisional,
-and fusion stays off until you provide reference images and matching road
-landmarks. See the [dual-camera plan](docs/dual-camera-plan.md) for calibration,
+tracks and counts with broadcast-logo masks. The FNN gate spans the far-left
+crosswalk; positive means entering the intersection. [Night replay results](docs/measurements/fnn-night-cycle.md)
+show missed vehicles and false pedestrian crossings. ANN's zone is provisional;
+fusion stays off until you provide reference images and matching road landmarks. See the [dual-camera plan](docs/dual-camera-plan.md) for calibration,
 alignment and field-validation requirements.
 
 To record both feeds at once for measurement (needs yt-dlp and ffmpeg), run
@@ -114,8 +115,8 @@ To replay a recording through one camera's detector, masks and tracker, run
 `bb run replay.main traffic.edn fnn target/recordings/<timestamp>/fnn.ts out.edn 3`.
 It processes every third frame and stamps each one with media time, not CPU
 speed. It writes one EDN observation per line and prints the counts.
-`cvlab.replay/summary` recomputes the counts from that file without video or
-a detector. `test/fixtures/fnn-night-60.edn` is a small committed example.
+`bb run replay.main traffic.edn fnn out.edn` recomputes the counts from that
+file without video or a detector. `test/fixtures/fnn-night-60.edn` is a small committed example.
 
 ### YouTube source
 

@@ -1,11 +1,12 @@
-;; Normalized overlay masks from docs/img/multicam-*.jpg. Zones and gate are provisional.
+;; Normalized broadcast masks from docs/img/multicam-*.jpg. ANN zone provisional.
 {:offset-ms 20000
  :fnn {:source {:kind :youtube :live? true :url "https://www.youtube.com/watch?v=dfVK7ld38Ys"}
        :detector {:size 20 :conf 25}
        ;; FNN logo, lower right
        :masks [[[0.962 0.918] [0.997 0.918] [0.997 0.979] [0.962 0.979]]]
-       :zone [[0.2 0.2] [0.8 0.2] [0.8 0.8] [0.2 0.8]]
-       :gate [[0.5 0.2] [0.5 0.8]]}
+       ;; Far-left zebra crossing, fixture-1. Positive goes into the intersection.
+       :zone [[0.19 0.3125] [0.358 0.249] [0.43 0.322] [0.227 0.389]]
+       :gate [[0.20234 0.35] [0.39609 0.28333]]}
  :ann {:source {:kind :youtube :live? true :url "https://www.youtube.com/watch?v=5B4LmH4JbnY"}
        :detector {:size 20 :conf 25}
        ;; LIVE Shibuya,Tokyo banner and ANN NEWS logo
