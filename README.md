@@ -101,7 +101,14 @@ alignment and field-validation requirements.
 To record both feeds at once for measurement (needs yt-dlp and ffmpeg), run
 `bb record traffic.edn 360`. It writes `fnn.ts` and `ann.ts`, plus `.edn`
 files with wall-clock start and stop, resolution and media start, under
-`target/recordings/<timestamp>/`. Recordings stay local.
+`target/recordings/<timestamp>/`. Recordings stay local. Check both scenes
+before annotating: ANN sometimes loops a standby montage including old
+Shibuya footage. Reject clips showing `次のライブ配信までお待ちください`
+(“Please wait for the next live broadcast”). To review a six-minute clip:
+
+```sh
+ffmpeg -i ann.ts -vf 'fps=1/20,scale=320:-1,tile=4x5' -frames:v 1 ann-review.jpg
+```
 
 To replay a recording through one camera's detector, masks and tracker, run
 `bb run replay.main traffic.edn fnn target/recordings/<timestamp>/fnn.ts out.edn 3`.
