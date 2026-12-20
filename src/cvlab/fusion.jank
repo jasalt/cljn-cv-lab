@@ -18,18 +18,45 @@
 
 (defn- dot [a b] (reduce + (map * a b)))
 
-(defn estimate [fnn ann fnn-zone ann-zone]
+(def lag-range-s
+  "Candidate ANN delays in whole seconds; the white truck put it near 20."
+  (range 10 31))
+
+(defn lock
+  "Correlate per-second zone occupancy of FNN against ANN shifted by each
+   candidate lag. Returns {:offset-ms :score :margin :samples :reason
+   :locked?}. A lock needs at least 20 shared seconds, real variation in both
+   signals, a peak score above 0.7, and a margin of 0.08 over the best lag
+   more than 2 s away. Adjacent lags always correlate, and signal cycles
+   repeat, so a nearby runner-up isn't ambiguity but a distant one is."
+  [fnn ann fnn-zone ann-zone]
   (let [a (bins fnn fnn-zone) b (bins ann ann-zone)
-        candidates (sort-by first >
-                     (for [lag (range 10 31)
-                           :let [ks (filter #(contains? b (+ % lag)) (keys a))]
-                           :when (>= (count ks) 20)
-                           :let [x (centered (map a ks)) y (centered (map #(b (+ % lag)) ks))
-                                 norm (* (dot x x) (dot y y))]
-                           :when (pos? norm)]
-                       [(/ (dot x y) (cpp/std.sqrt (cpp/cast cpp/double norm))) lag]))
-        [[score lag] [runner]] candidates]
-    (when (and runner (> score 0.7) (> (- score runner) 0.08)) (* lag 1000))))
+        scored (for [lag lag-range-s
+                     :let [ks (filter #(contains? b (+ % lag)) (keys a))]
+                     :when (>= (count ks) 20)
+                     :let [x (centered (map a ks)) y (centered (map #(b (+ % lag)) ks))
+                           norm (* (dot x x) (dot y y))]]
+                 {:lag lag :samples (count ks) :norm norm
+                  :score (if (> norm 1.0e-9) (/ (dot x y) (cpp/std.sqrt (cpp/cast cpp/double norm))) 0.0)})
+        best (first (sort-by :score > scored))
+        runner (first (sort-by :score > (filter #(> (abs (- (:lag %) (:lag best))) 2) scored)))
+        margin (when (and best runner) (- (:score best) (:score runner)))
+        reason (cond (nil? best) :sparse
+                     (<= (:norm best) 1.0e-9) :flat
+                     (<= (:score best) 0.7) :weak
+                     (and margin (<= margin 0.08)) :ambiguous)]
+    {:offset-ms (when best (* 1000 (:lag best))) :score (:score best) :margin margin
+     :samples (:samples best 0) :reason reason :locked? (nil? reason)}))
+
+(defn estimate
+  "Locked ANN delay in ms, or nil."
+  [fnn ann fnn-zone ann-zone]
+  (let [l (lock fnn ann fnn-zone ann-zone)] (when (:locked? l) (:offset-ms l))))
+
+(defn lock-text [{:keys [locked? offset-ms score margin samples reason]}]
+  (if locked?
+    (format "ANN delay {} ms locked (r {:.2f}, margin {:.2f}, {} s)" offset-ms (double score) (double (or margin 1.0)) samples)
+    (str "ANN delay unlocked: " (name reason) (when (pos? samples) (str " (" samples " s)")))))
 
 (defn- vehicles [frame] (filter #(#{:bus :truck} (:class %)) (:objects frame)))
 
@@ -56,15 +83,21 @@
 
 (defn status
   "One fusion pass over two camera history values. Pure; returns a map with
-   :text for display."
+   :text for display. A manual :offset-ms in config overrides correlation;
+   otherwise the lock is re-estimated from current histories, which each
+   reconnect or timeline reset empties, so a stale lock can't survive."
   [config matrix fnn ann]
   (let [f (traffic/frames fnn) a (traffic/frames ann)
-        lag (or (:offset-ms config) (estimate f a (:zone (:fnn config)) (:zone (:ann config))))
-        result (aligned f a lag matrix)]
-    (assoc result :offset-ms lag
-           :text (if result
-                   (str "ANN delay " lag " ms · delayed bus/truck pairs " (pr-str (:pairs result)))
-                   "Local counts only · waiting for calibration and alignment"))))
+        l (if-let [ms (:offset-ms config)]
+            {:offset-ms ms :locked? true :manual? true}
+            (lock f a (:zone (:fnn config)) (:zone (:ann config))))
+        lag (when (:locked? l) (:offset-ms l))
+        result (aligned f a lag matrix)
+        sync (if (:manual? l) (str "ANN delay " lag " ms (manual)") (lock-text l))]
+    (assoc result :offset-ms lag :lock l
+           :text (str sync " · " (if result
+                                   (str "delayed bus/truck pairs " (pr-str (:pairs result)))
+                                   "local counts only · waiting for calibration and alignment")))))
 
 (defn start!
   "Run fusion every period-ms on its own thread until stop!. Reads the camera
