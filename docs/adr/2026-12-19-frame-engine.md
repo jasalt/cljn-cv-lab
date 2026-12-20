@@ -22,6 +22,12 @@ release displaced handles. The owner closes the source and waits for the
 consumer before retiring. The UI remains the sole owner of `current`.
 Files, patterns and existing lab sources keep the single-worker path.
 
+A context with `:retry {:base-ms :max-ms}` restarts a failed worker as a new
+generation after exponential backoff (default 1 s doubling to 60 s), reset
+once a worker has delivered a frame. A new `start!` or `cancel!` drops the
+pending retry; `stop!` re-cancels while waiting so a racing retry can't
+survive. Each retry reopens the source, so YouTube URLs are re-resolved.
+
 ## Context
 
 `cvlab.main` mixes the frame loop with Qt. The loop parts are

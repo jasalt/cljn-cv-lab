@@ -22,7 +22,8 @@
 (defn- pane! [parent camera config]
   (let [column (qt/make :QWidget {:layout :vbox :stretch 1} parent)
         history (atom {})
-        ctx (engine/make {:timestamps? true :make-process #(traffic/processor camera config history %)})
+        ctx (engine/make {:timestamps? true :retry (:retry config {})
+                          :make-process #(traffic/processor camera config history %)})
         title (name camera)
         _ (qt/make :QLabel {:text title} column)
         view (canvas/make (fn [_ w h] (draw ctx config w h))
@@ -41,7 +42,7 @@
               (letfn [(restart []
                         (when (qt/alive? retry)
                           (if (pos? (:active @(:state ctx)))
-                            (qt/later! 100 restart)
+                            (do (engine/cancel! ctx) (qt/later! 100 restart))
                             (do (start) (qt/set! retry :enabled true)))))]
                 (restart))))
     (engine/set-notify! ctx

@@ -51,6 +51,7 @@
     (when-not (identical? frame (:frame out)) (cv/release! frame))
     (if out
       (let [ms (* 1000.0 (- (cv/now-seconds) t))]
+        (reset! (:healthy worker) true)
         (update-worker! ctx worker #(assoc % :error nil :proc-ms (+ (* 0.9 (:proc-ms %)) (* 0.1 ms))))
         (replace! (:slot worker) out)
         (notify! ctx))
@@ -100,33 +101,68 @@
         (replace! raw nil)
         (when consumer @consumer)))))
 
+(declare launch!)
+
+(defn retry-delay
+  "Backoff before attempt n (1-based): base, doubling, capped at max."
+  [{:keys [base-ms max-ms] :or {base-ms 1000 max-ms 60000}} n]
+  (min max-ms (* base-ms (bit-shift-left 1 (min 16 (max 0 (dec n)))))))
+
+(defn- schedule-retry! [ctx spec generation attempt]
+  ;; The pending retry is keyed by the failed generation; cancel! or a new
+  ;; start! removes it, and the sleeper then exits without launching.
+  (let [wait (retry-delay (:retry ctx) attempt) s (:state ctx)]
+    (swap! s assoc :retry {:generation generation :attempt attempt :in-ms wait})
+    (future
+      (loop [left wait]
+        (when (and (pos? left) (= generation (:generation (:retry @s))))
+          (cv/sleep-ms (min 50 left)) (recur (- left 50))))
+      (let [[old _] (swap-vals! s #(if (= generation (:generation (:retry %))) (dissoc % :retry) %))]
+        (when (= generation (:generation (:retry old)))
+          (launch! ctx spec attempt))))))
+
+(defn- launch! [ctx spec attempt]
+  (let [s (:state ctx) generation (inc (:generation @s))
+        worker {:slot (atom nil) :generation generation :healthy (atom false)
+                :process (if-let [factory (:make-process ctx)] (factory generation) (:process ctx))}]
+    (swap! s #(-> % (update :active inc) (dissoc :retry)
+                  (assoc :generation generation :worker worker :spec spec :error nil :drop? false)))
+    (future
+      (try
+        (errors/translate #(when (running? ctx worker) (produce! ctx worker spec)) {:phase :worker})
+        (catch cpp/jank.runtime.object_ref e
+          (let [failed? (running? ctx worker)
+                msg (or (ex-message e) (pr-str e))
+                ;; A worker that delivered frames resets the backoff.
+                next-attempt (if @(:healthy worker) 1 (inc attempt))]
+            (update-worker! ctx worker #(assoc % :worker nil :drop? true :error msg))
+            (when (and failed? (:retry ctx))
+              (schedule-retry! ctx spec generation next-attempt)
+              (swap! s #(if (= generation (:generation (:retry %)))
+                          (assoc % :error (str msg " · retry " next-attempt " in "
+                                               (quot (:in-ms (:retry %)) 1000) " s"))
+                          %))))
+          (notify! ctx))
+        (finally (replace! (:slot worker) nil) (swap! s update :active dec))))
+    spec))
+
 (defn start!
+  "Start spec as a new generation. With ctx :retry {:base-ms :max-ms}, a
+   failed worker restarts with exponential backoff until cancel! or start!."
   ([spec] (start! default-context spec))
-  ([ctx spec]
-   (let [s (:state ctx) generation (inc (:generation @s))
-         worker {:slot (atom nil) :generation generation
-                 :process (if-let [factory (:make-process ctx)] (factory generation) (:process ctx))}]
-     (swap! s #(-> % (update :active inc) (assoc :generation (:generation worker)
-                    :worker worker :spec spec :error nil :drop? false)))
-     (future
-       (try
-         (errors/translate #(when (running? ctx worker) (produce! ctx worker spec)) {:phase :worker})
-         (catch cpp/jank.runtime.object_ref e
-           (update-worker! ctx worker #(assoc % :worker nil :drop? true :error (or (ex-message e) (pr-str e))))
-           (notify! ctx))
-         (finally (replace! (:slot worker) nil) (swap! s update :active dec))))
-     spec)))
+  ([ctx spec] (launch! ctx spec 0)))
 
 (defn cancel!
   ([] (cancel! default-context))
-  ([ctx] (swap! (:state ctx) assoc :worker nil) nil))
+  ([ctx] (swap! (:state ctx) #(-> % (assoc :worker nil) (dissoc :retry))) nil))
 
 (defn stop!
   ([] (stop! default-context 3000))
   ([timeout-ms] (stop! default-context timeout-ms))
   ([ctx timeout-ms]
-   (cancel! ctx)
    (loop [left timeout-ms]
+     ;; Cancel each turn: a retry that claimed its slot just before may launch.
+     (cancel! ctx)
      (when (and (pos? (:active @(:state ctx))) (pos? left))
        (cv/sleep-ms 10) (recur (- left 10))))))
 

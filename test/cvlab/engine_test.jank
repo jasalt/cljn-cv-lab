@@ -74,6 +74,28 @@
           (check "frame ids" (= [0 1 2] (map :frame-id xs)))
           (check "monotonic acquisition" (apply <= t)))
         (finally (engine/shutdown! ctx))))
+    (let [ctx (engine/make {:retry {:base-ms 20 :max-ms 40} :process (fn [m _] m)})
+          until (fn [label ok?] (loop [left 500]
+                                  (when-not (ok?) (check label (pos? left)) (cv/sleep-ms 10) (recur (dec left)))))]
+      (check "backoff" (= [1000 2000 4000 60000] (map #(engine/retry-delay {} %) [1 2 3 9])))
+      (check "backoff cap" (= [20 40 40] (map #(engine/retry-delay (:retry ctx) %) [1 2 5])))
+      (try
+        (engine/start! ctx {:kind :file :path "target/missing-retry-video.avi"})
+        (until "retries" #(>= (:generation @(:state ctx)) 4))
+        (check "retry reported" (re-find #"retry \d+ in" (or (:error @(:state ctx)) "")))
+        (engine/cancel! ctx)
+        (until "settled" #(zero? (:active @(:state ctx))))
+        (let [g (:generation @(:state ctx))]
+          (cv/sleep-ms 150)
+          (check "cancel stops retries" (and (= g (:generation @(:state ctx)))
+                                             (nil? (:retry @(:state ctx))))))
+        (engine/start! ctx {:kind :file :path "target/missing-retry-video.avi"})
+        (until "retry pending" #(:retry @(:state ctx)))
+        (engine/start! ctx {:kind :pattern :width 32 :height 24})
+        (let [g (:generation @(:state ctx))]
+          (cv/sleep-ms 150)
+          (check "start supersedes retry" (and (= g (:generation @(:state ctx))) (:worker @(:state ctx)))))
+        (finally (engine/shutdown! ctx))))
     (check "sources closed" (zero? (cv/open-count)))
     (check "no frame leaks" (= base (cv/live-count)))
     (println "engine frames, errors, sources, snapshot and leaks passed")))
