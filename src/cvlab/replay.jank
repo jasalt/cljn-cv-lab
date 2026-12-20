@@ -4,7 +4,8 @@
    one EDN observation per line. `summary` reduces such a file through
    traffic/advance, so counts can be checked without video or a detector.
 
-   bb run replay.main traffic.edn fnn target/recordings/x/fnn.ts out.edn [stride] [limit]"
+   bb run replay.main traffic.edn fnn target/recordings/x/fnn.ts out.edn [stride] [limit]
+   bb run replay.main traffic.edn fnn out.edn"
   (:require [clojure.string :as str] [cvlab.traffic :as traffic] [cvlab.vision :as cv]))
 
 (defn observations [path]
@@ -45,6 +46,8 @@
 (defn -main [& [config-path camera video out stride limit]]
   (let [camera (keyword camera)
         config (get (read-string (slurp config-path)) camera)
-        xs (observe! camera config video out
-                     (cond-> {} stride (assoc :stride (parse-long stride)) limit (assoc :limit (parse-long limit))))]
+        xs (if out
+             (observe! camera config video out
+                       (cond-> {} stride (assoc :stride (parse-long stride)) limit (assoc :limit (parse-long limit))))
+             (observations video))]
     (prn (summary xs config))))
