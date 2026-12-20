@@ -58,6 +58,8 @@
     (start)
     (assoc ctx :history history)))
 
+(defonce fusion (atom nil))
+
 (defn ui [config contexts]
   (let [matrix (when (:pairs config) (cv/homography (:pairs config)))
         win (qt/make :QWidget {:window-title "Shibuya traffic" :layout :vbox})
@@ -65,24 +67,16 @@
         status (qt/make :QLabel {:text "Local counts only"} win)]
     (doseq [camera [:fnn :ann]] (swap! contexts assoc camera (pane! row camera (camera config))))
     (when matrix
-      (let [worker (atom nil)]
-        (letfn [(tick []
-                  (when (qt/alive? status)
-                    (when (or (nil? @worker) (realized? @worker))
-                      (let [f (traffic/frames @(:history (:fnn @contexts))) a (traffic/frames @(:history (:ann @contexts)))]
-                        (reset! worker
-                          (future
-                            (let [lag (or (:offset-ms config)
-                                          (fusion/estimate f a (:zone (:fnn config)) (:zone (:ann config))))
-                                  result (fusion/aligned f a lag matrix)
-                                  text (if result (str "ANN delay " lag " ms · delayed bus/truck pairs " (pr-str (:pairs result)))
-                                           "Local counts only · waiting for calibration and alignment")]
-                              (qt/later! 0 (fn [] (when (qt/alive? status) (qt/set! status :text text)))))))))
-                    (qt/later! 1000 tick)))] (tick))))
+      (reset! fusion
+        (fusion/start! config matrix {:fnn (:history (:fnn @contexts)) :ann (:history (:ann @contexts))}
+                       {:on-result (fn [{:keys [text]}]
+                                     (qt/later! 0 #(when (qt/alive? status) (qt/set! status :text text))))})))
     (qt/set! win :size {:width 1200 :height 520})
     (qt/show! win) win))
 
 (defn shutdown! [contexts]
+  (some-> @fusion fusion/stop!)
+  (reset! fusion nil)
   (doseq [ctx (vals @contexts)] (engine/cancel! ctx))
   (doseq [ctx (vals @contexts)] (engine/shutdown! ctx)))
 

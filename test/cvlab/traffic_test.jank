@@ -88,6 +88,16 @@
       (check (= {:person 9 :car 48} (:objects s)))
       (check (= s (replay/summary (map #(read-string (pr-str %)) xs) cfg)))
       (check (apply < (map :acquired-ms xs))))
+    ;; Fusion runs on its own thread and stops promptly.
+    (let [h (atom {:generation 1 :frames [frame]})
+          seen (atom nil)
+          handle (fusion/start! {:offset-ms 0} matrix {:fnn h :ann h}
+                                {:period-ms 20 :on-result #(reset! seen %)})]
+      (loop [left 200] (when (and (nil? @seen) (pos? left)) (cv/sleep-ms 10) (recur (dec left))))
+      (check (= {1 1} (:pairs @seen)))
+      (check (number? (:fusion-ms @seen)))
+      (let [t (cv/now-seconds)] (fusion/stop! handle) (check (< (- (cv/now-seconds) t) 1)))
+      (check (realized? (:worker handle))))
     ;; A hung resolver fails within its deadline instead of pinning the worker.
     (spit "target/hang-yt-dlp" "#!/bin/sh\nexec sleep 30\n")
     (check (zero? (cpp/system "chmod 755 target/hang-yt-dlp")))

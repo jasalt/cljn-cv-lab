@@ -1,6 +1,6 @@
 (ns cvlab.fusion
   "One delayed timeline on the shared :acquired-ms clock. Positive offset\n   means ANN arrives later."
-  (:require [cvlab.traffic :as traffic]))
+  (:require [cvlab.traffic :as traffic] [cvlab.vision :as cv]))
 
 (defn project [[a b c d e f g h i] [x y]]
   (let [w (+ (* g x) (* h y) i)]
@@ -53,3 +53,38 @@
       (when (and (:calibrated? f) (:calibrated? a)
                  (<= (abs (- (:acquired-ms a) offset (:acquired-ms f))) 150))
         {:acquired-ms (:acquired-ms f) :pairs (matches f a matrix 35)}))))
+
+(defn status
+  "One fusion pass over two camera history values. Pure; returns a map with
+   :text for display."
+  [config matrix fnn ann]
+  (let [f (traffic/frames fnn) a (traffic/frames ann)
+        lag (or (:offset-ms config) (estimate f a (:zone (:fnn config)) (:zone (:ann config))))
+        result (aligned f a lag matrix)]
+    (assoc result :offset-ms lag
+           :text (if result
+                   (str "ANN delay " lag " ms · delayed bus/truck pairs " (pr-str (:pairs result)))
+                   "Local counts only · waiting for calibration and alignment"))))
+
+(defn start!
+  "Run fusion every period-ms on its own thread until stop!. Reads the camera
+   history atoms; publishes the latest status to (:result handle) and calls
+   (on-result status). Never touches the UI."
+  [config matrix histories {:keys [period-ms on-result] :or {period-ms 1000 on-result (fn [_])}}]
+  (let [running (atom true) result (atom nil)
+        worker (future
+                 (while @running
+                   (let [t (cv/now-seconds)
+                         s (try (status config matrix @(:fnn histories) @(:ann histories))
+                                (catch cpp/jank.runtime.object_ref e
+                                  {:text (str "fusion: " (or (ex-message e) (pr-str e)))}))
+                         s (assoc s :fusion-ms (* 1000.0 (- (cv/now-seconds) t)))]
+                     (when @running (reset! result s) (on-result s))
+                     (loop [left period-ms]
+                       (when (and @running (pos? left)) (cv/sleep-ms (min 20 left)) (recur (- left 20))))))
+                 true)]
+    {:running running :result result :worker worker}))
+
+(defn stop! [{:keys [running worker]}]
+  (when running (reset! running false) @worker)
+  nil)
