@@ -1,0 +1,55 @@
+(ns cvlab.fusion
+  "One delayed timeline. Positive offset means ANN arrives later."
+  (:require [cvlab.traffic :as traffic]))
+
+(defn project [[a b c d e f g h i] [x y]]
+  (let [w (+ (* g x) (* h y) i)]
+    (when (> (abs w) 1.0e-8)
+      [(/ (+ (* a x) (* b y) c) (double w)) (/ (+ (* d x) (* e y) f) (double w))])))
+
+(defn- bins [history zone]
+  (into {} (for [[second frames] (group-by #(quot (:timestamp-ms %) 1000) history)]
+             [second (/ (double (reduce + (for [frame frames]
+                         (count (filter #(traffic/inside? zone (:anchor %)) (:objects frame))))))
+                        (count frames))])))
+
+(defn- centered [xs]
+  (let [mean (/ (double (reduce + xs)) (count xs))] (mapv #(- % mean) xs)))
+
+(defn- dot [a b] (reduce + (map * a b)))
+
+(defn estimate [fnn ann fnn-zone ann-zone]
+  (let [a (bins fnn fnn-zone) b (bins ann ann-zone)
+        candidates (sort-by first >
+                     (for [lag (range 10 31)
+                           :let [ks (filter #(contains? b (+ % lag)) (keys a))]
+                           :when (>= (count ks) 20)
+                           :let [x (centered (map a ks)) y (centered (map #(b (+ % lag)) ks))
+                                 norm (* (dot x x) (dot y y))]
+                           :when (pos? norm)]
+                       [(/ (dot x y) (cpp/std.sqrt (cpp/cast cpp/double norm))) lag]))
+        [[score lag] [runner]] candidates]
+    (when (and runner (> score 0.7) (> (- score runner) 0.08)) (* lag 1000))))
+
+(defn- vehicles [frame] (filter #(#{:bus :truck} (:class %)) (:objects frame)))
+
+(defn matches [fnn ann matrix tolerance]
+  ;; Coordinates for H are reference pixels, not normalized fractions.
+  (let [pixels (fn [frame o] (mapv * (:anchor o) (map (:size frame) [:width :height])))
+        candidates (sort-by first
+                     (for [a (vehicles ann) :let [p (project matrix (pixels ann a))] :when p
+                           f (vehicles fnn) :when (= (:class f) (:class a))
+                           :let [d (traffic/distance p (pixels fnn f))] :when (< d tolerance)]
+                       [d (:local-id f) (:local-id a)]))]
+    (reduce (fn [pairs [_ f a]]
+              (if (or (contains? pairs f) (some #{a} (vals pairs))) pairs (assoc pairs f a)))
+            {} candidates)))
+
+(defn aligned [fnn ann offset matrix]
+  (when (and matrix offset (seq fnn) (seq ann))
+    (let [end (min (:timestamp-ms (peek fnn)) (- (:timestamp-ms (peek ann)) offset))
+          f (last (take-while #(<= (:timestamp-ms %) end) fnn))
+          a (when f (first (sort-by #(abs (- (:timestamp-ms %) offset (:timestamp-ms f))) ann)))]
+      (when (and (:calibrated? f) (:calibrated? a)
+                 (<= (abs (- (:timestamp-ms a) offset (:timestamp-ms f))) 150))
+        {:timestamp-ms (:timestamp-ms f) :pairs (matches f a matrix 35)}))))

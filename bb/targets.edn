@@ -6,6 +6,7 @@
  "imgui.canvas-test" {:ns cvlab.imgui.canvas-test :flavour :imgui :success "^imgui canvas draws scenes on the draw list$"}
  "imgui.window-test" {:ns cvlab.imgui.window-test :flavour :imgui :success "^imgui root pulls frames from the engine$"}
  "qt.main"          {:ns cvlab.qt.main          :flavour :qt}
+ "traffic-test" {:ns cvlab.traffic-test :flavour :core :success "^traffic passed$"}
  "bench"         {:ns cvlab.bench         :flavour :qt}
  "qt.spike-test"    {:ns cvlab.qt.spike-test    :flavour :qt :success "^spike opencv ops, sources and errors passed$"}
  "engine-test" {:ns cvlab.engine-test :flavour :core :success "^engine frames, errors, sources, snapshot and leaks passed$"}

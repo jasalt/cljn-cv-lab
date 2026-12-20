@@ -1,0 +1,71 @@
+(ns cvlab.traffic
+  "Traffic observations, tracking and gate events. Coordinates are normalized
+   within each image, so masks and gates survive a resolution change."
+  (:require [cvlab.pipeline :as p] [cvlab.vision :as cv]))
+
+(defn side [[[a b] [c d]] [x y]] (- (* (- c a) (- y b)) (* (- d b) (- x a))))
+
+(defn inside? [polygon [x y]]
+  (odd? (count (for [[[a b] [c d]] (partition 2 1 (conj (vec polygon) (first polygon)))
+                     :when (and (not= (> b y) (> d y))
+                                (< x (+ a (* (- c a) (/ (double (- y b)) (- d b))))))] true))))
+
+(defn prepare [objects {:keys [width height]} masks]
+  (vec (for [{x :x y :y w :width h :height :as o} objects
+             :let [cx (/ (+ x (* 0.5 w)) width) cy (/ (+ y (* 0.5 h)) height)]
+             :when (not-any? #(inside? % [cx cy]) masks)]
+         (assoc o :center [cx cy] :anchor [cx (/ (double (+ y h)) height)]))))
+
+(defn distance [[x y] [a b]]
+  (let [dx (- x a) dy (- y b)] (cpp/std.sqrt (cpp/cast cpp/double (+ (* dx dx) (* dy dy))))))
+
+(defn- nearest [tracks o t]
+  (first (sort-by first
+           (for [[id old] tracks :when (= (:class old) (:class o))
+                 :let [dt (/ (- t (:t old)) 1000.0)
+                       predicted (mapv + (:center old) (mapv #(* dt %) (:velocity old)))
+                       d (distance predicted (:center o))]
+                 :when (< d (+ 0.025 (* 0.25 dt)))] [d id]))))
+
+(defn- crossing [gate old o]
+  (when old
+    (let [a (:anchor old) b (:anchor o) u (side gate a) v (side gate b)]
+      (when (and (not= (neg? u) (neg? v))
+                 (<= (* (side [a b] (first gate)) (side [a b] (second gate))) 0))
+        (if (neg? v) :negative :positive)))))
+
+(defn advance [state {:keys [timestamp-ms objects] :as obs} {:keys [gate zone]}]
+  (let [t timestamp-ms
+        active (into {} (filter (fn [[_ o]] (<= 0 (- t (:t o)) 900)) (:tracks state)))]
+    (loop [left objects pool active next-id (:next-id state 1) seen [] totals (:totals state {})]
+      (if-let [o (first left)]
+        (let [[_ match] (nearest pool o t) id (or match next-id) old (get pool id)
+              dt (when old (max 1 (- t (:t old))))
+              velocity (if old (mapv #(/ (* 1000.0 (- %1 %2)) dt) (:center o) (:center old)) [0 0])
+              direction (when (and gate (not (:counted? old))) (crossing gate old o))
+              track (assoc o :local-id id :t t :velocity velocity
+                           :trail (vec (take-last 12 (conj (:trail old []) (:anchor o))))
+                           :counted? (or (:counted? old) (some? direction)))]
+          (recur (next left) (dissoc pool id) (if match next-id (inc next-id)) (conj seen track)
+                 (if direction (update totals [(:class o) direction] (fnil inc 0)) totals)))
+        {:tracks (into pool (map (juxt :local-id identity) seen)) :next-id next-id :totals totals
+         :now (frequencies (map :class (if zone (filter #(inside? zone (:anchor %)) seen) seen)))
+         :latest (assoc obs :objects seen)}))))
+
+(defn processor [camera config history]
+  ;; One closure per worker generation; never put native handles in history.
+  (let [tracker (atom {}) last-check (atom nil)]
+    (fn [frame stamp]
+      (let [size (cv/size frame) t (:timestamp-ms stamp)
+            {:keys [reference masks detector record]} config
+            _ (when (and reference (>= (- t (:time @last-check -5000)) 5000))
+                (reset! last-check {:time t :valid? (<= 0 (cv/reference-drift frame reference) 12)}))
+            objects (:objects (p/run frame (if detector [(assoc detector :op :objects)] [])))
+            obs (assoc stamp :camera camera :size size :calibrated? (:valid? @last-check false)
+                       :objects (prepare objects size masks))
+            state (swap! tracker advance obs config) latest (:latest state)]
+        (when record (spit record (str (pr-str obs) "\n") :append true))
+        (swap! history (fn [xs] (conj (vec (drop-while #(< (:timestamp-ms %) (- t 90000)) xs)) latest)))
+        {:frame frame :stats (select-keys state [:now :totals]) :observation latest
+         :shapes (mapv #(assoc (p/object-shape %) :label (str (name (:class %)) " #" (:local-id %)))
+                       (:objects latest))}))))
