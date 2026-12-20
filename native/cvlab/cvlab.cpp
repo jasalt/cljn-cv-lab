@@ -4,6 +4,7 @@
 #include <opencv2/core.hpp>
 #include <opencv2/imgproc.hpp>
 #include <opencv2/objdetect.hpp>
+#include <opencv2/dnn.hpp>
 #include <opencv2/videoio.hpp>
 #include <opencv2/core/utils/logger.hpp>
 
@@ -504,6 +505,86 @@ namespace cvlab
       row[1] = static_cast<int>(std::lround(found[i].y / f));
       row[2] = static_cast<int>(std::lround(found[i].width / f));
       row[3] = static_cast<int>(std::lround(found[i].height / f));
+    }
+    return out;
+  }
+
+  namespace
+  {
+    struct detector
+    {
+      std::mutex m; // a dnn::Net runs one forward pass at a time
+      cv::dnn::DetectionModel model;
+    };
+    std::mutex detectors_m;
+    std::unordered_map<std::string, std::shared_ptr<detector>> detectors;
+
+    std::shared_ptr<detector> load_detector(std::string const &dir)
+    {
+      std::lock_guard l{ detectors_m };
+      auto &slot{ detectors[dir] };
+      if(!slot)
+      {
+        auto const cfg{ dir + "/yolov4-tiny.cfg" };
+        auto const weights{ dir + "/yolov4-tiny.weights" };
+        if(!std::filesystem::exists(cfg) || !std::filesystem::exists(weights))
+        {
+          detectors.erase(dir);
+          throw std::runtime_error{ "cvlab: no YOLOv4-tiny model in " + dir + " (run bb models)" };
+        }
+        auto d{ std::make_shared<detector>() };
+        d->model = cv::dnn::DetectionModel{ cv::dnn::readNetFromDarknet(cfg, weights) };
+        d->model.setInputScale(cv::Scalar::all(1.0 / 255));
+        d->model.setInputSwapRB(true);
+        // A car box must not suppress the person next to it.
+        d->model.setNmsAcrossClasses(false);
+        slot = std::move(d);
+      }
+      return slot;
+    }
+  }
+
+  std::string model_dir()
+  {
+    auto const *d{ std::getenv("CVLAB_MODELS") };
+    return d && *d ? std::string{ d } : std::string{ "target/models" };
+  }
+
+  cv::Mat detect_objects(cv::Mat const &m, std::string const &dir, int input_width, double min_confidence)
+  {
+    auto const d{ load_detector(dir) };
+    // Network input: about input_width wide, frame aspect, both multiples of 32.
+    auto const r32{ [](double v) { return std::max(32, static_cast<int>(std::lround(v / 32)) * 32); } };
+    int const w{ r32(std::clamp(input_width, 320, 1920)) };
+    int const h{ r32(static_cast<double>(w) * m.rows / std::max(1, m.cols)) };
+    cv::Mat bgr;
+    if(m.channels() == 1)
+    {
+      cv::cvtColor(m, bgr, cv::COLOR_GRAY2BGR);
+    }
+    else
+    {
+      bgr = m;
+    }
+    std::vector<int> ids;
+    std::vector<float> conf;
+    std::vector<cv::Rect> boxes;
+    {
+      std::lock_guard l{ d->m };
+      d->model.setInputSize(w, h);
+      d->model.detect(bgr, ids, conf, boxes, static_cast<float>(min_confidence), 0.4f);
+    }
+    cv::Mat out(static_cast<int>(ids.size()), 6, CV_32S);
+    for(int i{}; i < out.rows; ++i)
+    {
+      auto const b{ boxes[i] & cv::Rect{ 0, 0, m.cols, m.rows } };
+      auto *row{ out.ptr<int>(i) };
+      row[0] = ids[i];
+      row[1] = static_cast<int>(std::lround(conf[i] * 1000));
+      row[2] = b.x;
+      row[3] = b.y;
+      row[4] = b.width;
+      row[5] = b.height;
     }
     return out;
   }

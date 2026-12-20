@@ -2,6 +2,7 @@
   (:require [babashka.process :as p]
             [clojure.string :as str]
             [cvlab.fixtures :as fixtures]
+            [cvlab.models :as models]
             [cvlab.jank :as jank]))
 
 (defn select-tests [args]
@@ -45,6 +46,7 @@
   (let [tests (vec (select-tests args))
         jobs (job-limit (System/getenv "CVLAB_JOBS"))]
     (fixtures/fetch!)
+    (models/fetch! {:optional? true})
     ;; Shared libraries must be ready before starting any compiler processes.
     (doseq [flavour (distinct (map (comp :flavour val) tests))]
       (jank/prepare! flavour))

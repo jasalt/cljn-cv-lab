@@ -207,7 +207,7 @@ over items, draw-list primitives, textures, cross-thread wake-up). They live in
 [`ext/jank-imgui/`](ext/jank-imgui/README.md) as additive, upstreamable units
 and are not submitted upstream yet.
 
-## Overlays and face detection
+## Overlays, face and road-user detection
 
 ![face overlay](docs/img/faces.png)
 
@@ -221,6 +221,37 @@ maps, which the window turns into boxes and labels. It is off by default and is
 first in the list, so it looks at the unfiltered frame. Tick it in the panel.
 `bb fixtures` downloads `lena.jpg` for `detect-test`; offline,
 that part is skipped.
+
+### Road users: people and vehicles
+
+The `:objects` op ("road users" in the panel) is the alternative to face
+detection for street scenes. It runs COCO YOLOv4-tiny through OpenCV's
+`cv::dnn::DetectionModel` (`cvlab.vision/detect-objects`). It keeps people,
+bicycles, cars, motorcycles, buses and trucks, each in its own colour
+(`cvlab.pipeline/object-colors`):
+
+| class | colour |
+|---|---|
+| person | cyan `#00e5ff` |
+| bicycle | violet `#b388ff` |
+| car | yellow `#ffcc00` |
+| motorcycle | pink `#ff4081` |
+| bus | green `#00e676` |
+| truck | orange `#ff6d00` |
+
+COCO has no van class; vans come out as `car` or `truck`.
+
+The model (24 MB, pinned by SHA-256) is not in git: `bb models` downloads it
+to `target/models` (`$CVLAB_MODELS` overrides; `bb test` fetches it if it
+can). Like faces, the step is off by default and sits before the filters.
+Sliders: `px` is the network input width in 32 px units (20 = 640 px), so
+larger values find smaller, distant objects at more CPU cost; `%` is the
+minimum confidence. On a 1280×720 Shibuya crossing frame (this VM, CPU),
+640 px takes about 35–75 ms and finds little, while 1280 px takes about
+150–200 ms and finds the cars, a truck and a few pedestrians. The
+umbrella-covered crowd seen from above is mostly missed: tiny YOLO was
+trained on street-level photos. Detection runs on the worker thread, so a
+slow step lowers the frame rate without freezing the window.
 
 ## Mat handles and a benchmark
 

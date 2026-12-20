@@ -1,5 +1,5 @@
 (ns cvlab.qt.detect-test
-  "Step 5: Haar face detection as a pipeline step. Detection results are plain
+  "Step 5: Haar face detection and YOLOv4-tiny road users as pipeline steps. Detection results are plain
    maps in frame pixels; the window draws them as canvas commands. Needs
    target/fixtures/lena.jpg (bb fixtures); without it the
    photo checks are skipped and say so."
@@ -35,15 +35,50 @@ inline bool save(long long id, QString const &path) { return jqt::widget(id)->gr
 (defn- check [label ok] (when-not ok (swap! failures conj label)) ok)
 
 (def photo "target/fixtures/lena.jpg")
+(def street "target/fixtures/dog.jpg")
 
 (defn- thrown [f]
   (try (f) nil (catch cpp/jank.runtime.object_ref e (or (ex-message e) "thrown"))))
 
 (defn- finish []
   (if (empty? @failures)
-    (println "face detection step, overlays and errors passed")
-    (do (println "detect test FAILED:" (pr-str @failures))
+    (println "face detection step, overlays and errors passed")    (do (println "detect test FAILED:" (pr-str @failures))
         (throw (ex-info "detect test failed" {:failures @failures})))))
+
+(defn- object-checks!
+  "Road-user detection (YOLOv4-tiny). Skipped, saying so, without the model
+   (bb models) or the photo (bb fixtures)."
+  []
+  (let [blank (cv/blank 320 240 90 120 60)]
+    (try
+      (check "objects step exists" (contains? p/specs :objects))
+      (check "every class has a colour" (every? p/object-colors (vals cv/coco-classes)))
+      (check "missing model throws" (re-find #"no YOLOv4-tiny model in /nope"
+                                             (str (thrown #(cv/detect-objects blank {:dir "/nope"})))))
+      (if-not (cpp/cvlab_detect_test.exists (str (cv/model-dir) "/yolov4-tiny.weights"))
+        (println "detect-test: no model - object checks skipped (bb models)")
+        (do
+          (check "nothing on a flat frame" (= [] (cv/detect-objects blank)))
+          (check "gray frames work" (let [g (cv/gray blank)]
+                                      (try (vector? (cv/detect-objects g)) (finally (cv/release! g)))))
+          (if-not (cpp/cvlab_detect_test.exists street)
+            (println "detect-test: no" street "- photo object checks skipped (bb fixtures)")
+            (let [img (r/load-image street)
+                  m (qi/<-image img)
+                  _ (r/release! img)]
+              (try
+                (let [found (cv/detect-objects m)
+                      classes (set (map :class found))
+                      {:keys [shapes]} (p/run m [{:id 4 :op :objects}])]
+                  (check (str "bicycle and truck found: " classes) (every? classes [:bicycle :truck]))
+                  (check "the dog is not a road user" (every? (set (vals cv/coco-classes)) classes))
+                  (check "confidences in range" (every? #(< 0.25 (:confidence %) 1.0) found))
+                  (check "shapes coloured per class"
+                         (= (set (map #(get p/object-colors (keyword (:label %))) shapes))
+                            (set (map p/object-colors classes))))
+                  (check "low threshold finds more" (<= (count found) (count (cv/detect-objects m {:min-confidence 0.1})))))
+                (finally (cv/release! m)))))))
+      (finally (cv/release! blank)))))
 
 (defn -main [& _]
   (let [base (+ (cv/live-count) (r/live-count))
@@ -76,6 +111,9 @@ inline bool save(long long id, QString const &path) { return jqt::widget(id)->gr
           (check "detection leaves grayscale input unchanged" (= before (sample)))
           (finally (cv/release! gray) (cv/release! frame))))
       (finally (cv/close! source))))
+  (let [base (+ (cv/live-count) (r/live-count))]
+    (object-checks!)
+    (check "object checks leak nothing" (= base (+ (cv/live-count) (r/live-count)))))
   (if-not (cpp/cvlab_detect_test.exists photo)
     (do (println "detect-test: no" photo "- photo checks skipped (bb fixtures)")
         (finish))

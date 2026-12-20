@@ -7,7 +7,9 @@
   (when-not ok (throw (ex-info label {}))))
 
 (defn -main [& _]
-  (let [[faces gray blur canny] (vm/panel-model @p/pipeline)]
+  (let [[faces objects gray blur canny] (vm/panel-model @p/pipeline)]
+    (check "objects panel" (and (not (:on? objects)) (= "road users" (:label objects))
+                                (= [20 25] (mapv :value (:params objects)))))
     (check "panel" (and (not (:on? faces)) (= 3 (:value (first (:params faces))))
                         (:on? gray) (= "gaussian blur" (:label blur))
                         (= "step-1-k" (:id (first (:params blur))))

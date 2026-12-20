@@ -48,6 +48,15 @@ namespace cvlab
   // pixel coordinates. The cascade is loaded once per path and cached; detection
   // runs on a copy shrunk to at most 320 px wide. Throws if the cascade can't load.
   cv::Mat detect_faces(cv::Mat const &m, std::string const &cascade_path, int min_neighbors);
+  // Directory with the YOLOv4-tiny model (yolov4-tiny.cfg/.weights, COCO
+  // classes): $CVLAB_MODELS, else target/models (fetched by bb models).
+  std::string model_dir();
+  // COCO object detection with cv::dnn. The network input is about
+  // input_width px wide (320-1920, multiple of 32) with the frame's aspect;
+  // larger finds smaller objects, slower. Returns an N x 6 CV_32S Mat of
+  // [class-id confidence*1000 x y w h] in m's pixel coordinates, all classes.
+  // The model is loaded once per directory. Throws if it is missing.
+  cv::Mat detect_objects(cv::Mat const &m, std::string const &dir, int input_width, double min_confidence);
   int mat_int(cv::Mat const &m, int row, int col); // CV_32S element
   int mat_rows(cv::Mat const &m);
   // A solid 8-bit BGR frame, for tests and placeholders.

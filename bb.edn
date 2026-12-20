@@ -10,6 +10,7 @@
   dev      (jank/dev! *command-line-args*)
   bench    (apply jank/run! "bench" *command-line-args*)
   fixtures (cvlab.fixtures/fetch!)
+  models   (cvlab.models/fetch!)
   check:boundary (checks/boundary!)
   overlay:check {:requires ([cvlab.overlay :as overlay]) :task (overlay/check!)}
   overlay:status {:requires ([cvlab.overlay :as overlay]) :task (overlay/status!)}

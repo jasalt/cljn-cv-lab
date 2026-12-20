@@ -137,6 +137,40 @@
          (finally (cpp/cvlab.release rects))))
     {:op :detect-faces})))
 
+(defn model-dir
+  "Directory of the YOLOv4-tiny model: $CVLAB_MODELS, else target/models."
+  []
+  (str (cpp/cvlab.model_dir)))
+
+(def coco-classes
+  "COCO class ids of the YOLOv4-tiny model that `detect-objects` keeps by
+   default: road users. Other ids are listed in darknet's coco.names."
+  {0 :person 1 :bicycle 2 :car 3 :motorcycle 5 :bus 7 :truck})
+
+(defn detect-objects
+  "Road users in frame m (COCO YOLOv4-tiny through cv::dnn) as a vector of
+   {:class :car :confidence 0.83 :x :y :width :height} in m's pixel
+   coordinates. opts: :input-width (network input width, default 640;
+   larger finds smaller objects, slower), :min-confidence (default 0.25),
+   :classes (id -> keyword, default coco-classes; others are dropped),
+   :dir (model directory, default $CVLAB_MODELS or target/models)."
+  ([m] (detect-objects m {}))
+  ([m {:keys [input-width min-confidence classes dir]
+       :or {input-width 640 min-confidence 0.25 classes coco-classes}}]
+   (native
+    #(let [rows (cpp/cvlab.detect_objects m (str (or dir (model-dir)))
+                                          (cpp/cast cpp/int (numeric! :input-width input-width))
+                                          (cpp/cast cpp/double (numeric! :min-confidence min-confidence)))
+           at (fn [i j] (cpp/cvlab.mat_int rows (cpp/cast cpp/int i) (cpp/cast cpp/int j)))]
+       (try
+         (vec (for [i (range (cpp/cvlab.mat_rows rows))
+                    :let [class (get classes (at i 0))]
+                    :when class]
+                {:class class :confidence (/ (at i 1) 1000.0)
+                 :x (at i 2) :y (at i 3) :width (at i 4) :height (at i 5)}))
+         (finally (cpp/cvlab.release rows))))
+    {:op :detect-objects})))
+
 (defn blank
   "A solid-colour BGR frame (r g b are 0-255)."
   [width height r g b]

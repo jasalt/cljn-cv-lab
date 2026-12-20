@@ -23,10 +23,20 @@
    :threshold {:label "threshold" :defaults {:t 128}
                :params [{:key :t :label "t" :min 0 :max 255}]}
    :faces {:label "face detect" :defaults {:min-neighbors 3}
-           :params [{:key :min-neighbors :label "n" :min 1 :max 10}]}})
+           :params [{:key :min-neighbors :label "n" :min 1 :max 10}]}
+   ;; Sizes are network input widths in 32 px units: 20 = 640 px.
+   :objects {:label "road users" :defaults {:size 20 :conf 25}
+             :params [{:key :size :label "px" :min 10 :max 60}
+                      {:key :conf :label "%" :min 5 :max 90}]}})
+
+(def object-colors
+  "Overlay colour per road-user class (see cvlab.vision/coco-classes)."
+  {:person "#00e5ff" :bicycle "#b388ff" :car "#ffcc00" :motorcycle "#ff4081"
+   :bus "#00e676" :truck "#ff6d00"})
 
 (defonce pipeline
-  (atom [{:id 3 :op :faces :on? false}   ; first: it looks at the unfiltered frame
+  (atom [{:id 3 :op :faces :on? false}   ; first: detectors look at the unfiltered frame
+         {:id 4 :op :objects :size 20 :conf 25 :on? false}
          {:id 0 :op :gray}
          {:id 1 :op :blur :k 5}
          {:id 2 :op :canny :lo 50 :hi 150}]))
@@ -83,6 +93,7 @@
   (throw (ex-info (str "pipeline: unknown op " (pr-str (:op s))) {:step s})))
 
 (defmethod step :faces [img _] img) ; detection only annotates
+(defmethod step :objects [img _] img)
 
 (defmulti annotate
   "Shapes for one step, from the frame it receives: a vector of maps such as
@@ -95,6 +106,13 @@
 (defmethod annotate :faces [img {:keys [min-neighbors]}]
   (mapv #(assoc % :kind :rect :label "face" :color "#ffcc00")
         (cv/detect-faces img {:min-neighbors (or min-neighbors 3)})))
+
+(defmethod annotate :objects [img {:keys [size conf]}]
+  (mapv (fn [{:keys [class] :as o}]
+          (-> (select-keys o [:x :y :width :height])
+              (assoc :kind :rect :label (name class) :color (get object-colors class))))
+        (cv/detect-objects img {:input-width (* 32 (or size 20))
+                                :min-confidence (/ (or conf 25) 100.0)})))
 
 (defn run
   "Run the enabled steps over img. Returns {:frame handle :shapes [...]}.
