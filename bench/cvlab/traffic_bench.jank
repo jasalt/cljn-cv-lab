@@ -1,0 +1,64 @@
+(ns cvlab.traffic-bench
+  "Detector cost on recorded traffic video, for the dual-camera plan's M0.
+   For each input width: per-frame inference ms (p50/p95) and object counts
+   by class on one feed. Then both feeds detecting concurrently through the
+   shared cached network: aggregate throughput and frame age, i.e. how long a
+   frame waits plus how long its inference takes.
+
+   bb run traffic-bench target/recordings/<x>/fnn.ts target/recordings/<x>/ann.ts [frames]"
+  (:require [cvlab.vision :as cv]))
+
+(defn- now-ms [] (* 1000.0 (cv/now-seconds)))
+
+(defn- pct [xs p]
+  (let [v (vec (sort xs))] (if (seq v) (nth v (min (dec (count v)) (int (* p (count v))))) 0.0)))
+
+(defn- frames
+  "n frames from path, 1 s apart in media time, retained for repeated runs."
+  [path n]
+  (let [src (cv/open! {:kind :file :path path})]
+    (try
+      (vec (for [i (range n)]
+             (let [m (cv/grab src)]
+               ;; Skip ahead ~1 s (30 fps) so samples cover different traffic.
+               (dotimes [_ 29] (cv/release! (cv/grab src)))
+               m)))
+      (finally (cv/close! src)))))
+
+(defn- detect [m width] (cv/detect-objects m {:input-width width :min-confidence 0.25}))
+
+(defn- single [label ms width objects]
+  (println (format "{:<4} width {:>4}  p50 {:>6.1f} ms  p95 {:>6.1f} ms  objects/frame {:>5.2f}  {}"
+                   label width (pct ms 0.5) (pct ms 0.95)
+                   (/ (double (count (apply concat objects))) (count objects))
+                   (pr-str (into (sorted-map) (frequencies (map :class (apply concat objects))))))))
+
+(defn- concurrent
+  "Both feeds as two live workers: each repeatedly takes its next frame and
+   detects. Frame age = time from 'frame available' (previous finish) to result."
+  [fnn ann width seconds]
+  (let [stop (+ (now-ms) (* 1000 seconds))
+        run (fn [xs] (future
+                       (loop [i 0 ages []]
+                         (if (< (now-ms) stop)
+                           (let [t (now-ms)] (detect (nth xs (mod i (count xs))) width)
+                             (recur (inc i) (conj ages (- (now-ms) t))))
+                           ages))))
+        a (run fnn) b (run ann) ra @a rb @b]
+    (println (format "both width {:>4}  fnn {:>5.2f} fps p95 {:>6.1f} ms · ann {:>5.2f} fps p95 {:>6.1f} ms"
+                     width (/ (count ra) (double seconds)) (pct ra 0.95)
+                     (/ (count rb) (double seconds)) (pct rb 0.95)))))
+
+(defn -main [& [fnn-path ann-path n]]
+  (let [n (or (some-> n parse-long) 20)
+        fnn (frames fnn-path n) ann (frames ann-path n)]
+    (println "opencv" (cv/version) "·" n "frames per feed, 1 s apart")
+    (try
+      (detect (first fnn) 320) ; load the network once
+      (doseq [width [320 416 640 960]]
+        (doseq [[label xs] [["fnn" fnn] ["ann" ann]]]
+          (let [runs (for [m xs] (let [t (now-ms) o (detect m width)] [(- (now-ms) t) o]))
+                runs (doall runs)]
+            (single label (map first runs) width (map second runs)))))
+      (doseq [width [416 640]] (concurrent fnn ann width 10))
+      (finally (doseq [m (concat fnn ann)] (cv/release! m))))))
