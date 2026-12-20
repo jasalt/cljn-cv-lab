@@ -103,6 +103,32 @@
       (check (= {:person 9 :car 48} (:objects s)))
       (check (= s (replay/summary (map #(read-string (pr-str %)) xs) cfg)))
       (check (apply < (map :acquired-ms xs))))
+    ;; View checks: a later frame of the same view passes; a zoomed view or a
+    ;; different size suspends counting and clears history until it recovers.
+    (let [ref "test/fixtures/fnn-320.jpg"
+          same (cv/read-image "test/fixtures/fnn-320-later.jpg")
+          zoomed (cv/read-image "test/fixtures/fnn-320-zoomed.jpg")
+          small (cv/blank 160 90 0 0 0)
+          history (atom {})
+          process (traffic/processor :fnn {:reference ref :check-ms 0 :drift-px 4} history 1)
+          stamp (fn [t] {:generation 1 :frame-id t :acquired-ms t})]
+      (try
+        (check (:valid? (traffic/view-check same ref 4)))
+        (check (= :moved (:reason (traffic/view-check zoomed ref 4))))
+        (check (= :unmatched (:reason (traffic/view-check small ref 4))))
+        (let [r (process same (stamp 0))]
+          (check (and (:calibrated? (:observation r)) (not (:suspended? (:stats r)))))
+          (check (= 1 (count (traffic/frames @history)))))
+        (let [r (process zoomed (stamp 100))]
+          (check (:suspended? (:stats r)))
+          (check (= :moved (:reason (:view (:stats r)))))
+          (check (empty? (traffic/frames @history))))
+        (check (:suspended? (:stats (process small (stamp 200)))))
+        (check (empty? (traffic/frames @history)))
+        (let [r (process same (stamp 300))]
+          (check (not (:suspended? (:stats r))))
+          (check (= 1 (count (traffic/frames @history)))))
+        (finally (doseq [m [same zoomed small]] (cv/release! m)))))
     ;; Fusion runs on its own thread and stops promptly.
     (let [h (atom {:generation 1 :frames [frame]})
           seen (atom nil)

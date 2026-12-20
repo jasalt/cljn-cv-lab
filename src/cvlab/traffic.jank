@@ -73,28 +73,56 @@
   ;; finishing a slow frame leaves the new generation's history untouched.
   (swap! history #(if (= generation (:generation %)) (update % :frames f) %)))
 
+(defn view-check
+  "Compare frame with the reference image: {:valid? :drift-px :reason}.
+   Invalid when the reference can't be matched (size change, occlusion,
+   different scene) or the view moved more than max-px at any corner."
+  [frame reference max-px]
+  (let [d (cv/reference-drift frame reference)]
+    (cond (neg? d) {:valid? false :drift-px nil :reason :unmatched}
+          (> d max-px) {:valid? false :drift-px d :reason :moved}
+          :else {:valid? true :drift-px d})))
+
 (defn processor
   "Per-start processor. Claims history for generation, discarding older
-   observations. Never put native handles in history."
+   observations. Never put native handles in history.
+
+   With a :reference image, the view is checked every :check-ms (default
+   5000) and whenever the frame size changes. While the view is invalid,
+   tracks are dropped and gate counts stop (totals so far are kept), and the
+   camera's history is cleared so fusion can't use pre-drift positions."
   [camera config history generation]
   ;; Times are :acquired-ms, the shared monotonic clock; :source-ms only
   ;; detects media resets and is never compared across cameras.
   (reset! history {:generation generation :frames []})
-  (let [tracker (atom {}) last-check (atom nil) previous (atom nil)]
+  (let [tracker (atom {}) view (atom nil) previous (atom nil)
+        {:keys [reference masks detector record check-ms drift-px]
+         :or {check-ms 5000 drift-px 12}} config]
     (fn [frame stamp]
       (let [size (cv/size frame) t (:acquired-ms stamp)
             reset? (discontinuity? @previous stamp)
-            _ (reset! previous stamp)
-            _ (when reset? (reset! tracker {}) (reset! last-check nil) (own! history generation (constantly [])))
-            {:keys [reference masks detector record]} config
-            _ (when (and reference (>= (- t (:time @last-check -5000)) 5000))
-                (reset! last-check {:time t :valid? (<= 0 (cv/reference-drift frame reference) 12)}))
+            resized? (and @previous (not= size (:size @previous)))
+            _ (reset! previous (assoc stamp :size size))
+            _ (when reset? (reset! tracker {}) (reset! view nil) (own! history generation (constantly [])))
+            _ (when (and reference (or resized? (nil? @view) (>= (- t (:time @view)) check-ms)))
+                (let [was (:valid? @view) now (assoc (view-check frame reference drift-px) :time t)]
+                  (reset! view now)
+                  (when (and (not (:valid? now)) (not= false was))
+                    (swap! tracker #(dissoc % :tracks))
+                    (own! history generation (constantly [])))))
+            calibrated? (if reference (:valid? @view) false)
+            suspended? (and reference (not calibrated?))
             objects (:objects (p/run frame (if detector [(assoc detector :op :objects)] [])))
-            obs (assoc stamp :camera camera :size size :calibrated? (:valid? @last-check false)
+            obs (assoc stamp :camera camera :size size :calibrated? calibrated?
                        :reset? reset? :objects (prepare objects size masks))
-            state (swap! tracker advance obs config) latest (:latest state)]
+            state (if suspended?
+                    (assoc @tracker :latest (assoc obs :objects (:objects obs)) :now {})
+                    (swap! tracker advance obs config))
+            latest (:latest state)]
         (when record (spit record (str (pr-str obs) "\n") :append true))
-        (own! history generation (fn [xs] (conj (vec (drop-while #(< (:acquired-ms %) (- t 90000)) xs)) latest)))
-        {:frame frame :stats (select-keys state [:now :totals]) :observation latest
-         :shapes (mapv #(assoc (p/object-shape %) :label (str (name (:class %)) " #" (:local-id %)))
+        (when-not suspended?
+          (own! history generation (fn [xs] (conj (vec (drop-while #(< (:acquired-ms %) (- t 90000)) xs)) latest))))
+        {:frame frame :observation latest
+         :stats (assoc (select-keys state [:now :totals]) :view (dissoc @view :time) :suspended? suspended?)
+         :shapes (mapv #(assoc (p/object-shape %) :label (str (name (:class %)) (when-let [id (:local-id %)] (str " #" id))))
                        (:objects latest))}))))

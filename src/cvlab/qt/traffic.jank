@@ -54,7 +54,10 @@
                            (or (:error s) (str (format "{:.1f} fps" (double (:fps s)))
                                                "  Now " (pr-str (:now (:stats result)))
                                                "  Crossings " (pr-str (:totals (:stats result)))
-                                               (when-not (:calibrated? (:observation result)) "  Uncalibrated")))))))))
+                                               (let [{:keys [view suspended?]} (:stats result)]
+                                                 (cond suspended? (str "  Counting paused: view " (name (:reason view))
+                                                                       (when-let [d (:drift-px view)] (format " {:.0f} px" (double d))))
+                                                       (not (:calibrated? (:observation result))) "  Uncalibrated"))))))))))
     (start)
     (assoc ctx :history history)))
 
