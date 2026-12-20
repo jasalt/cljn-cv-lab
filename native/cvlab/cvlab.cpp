@@ -36,6 +36,10 @@
 extern char **environ;
 
 #ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
+
+#ifdef __APPLE__
 // mac_camera.mm: built-in cameras first, so camera 0 is the machine's own
 // rather than whatever uniqueID sorting puts first.
 int cvlab_camera_remap(int index);
@@ -447,6 +451,35 @@ namespace cvlab
 
   namespace
   {
+    // Directory of the running executable, for resources bundled beside it in
+    // a release folder. Empty if unavailable.
+    std::filesystem::path executable_dir()
+    {
+#ifdef __APPLE__
+      char buf[8192];
+      uint32_t size{ sizeof buf };
+      if(_NSGetExecutablePath(buf, &size) != 0)
+      {
+        return {};
+      }
+      std::error_code ec;
+      auto const p{ std::filesystem::weakly_canonical(buf, ec) };
+      return ec ? std::filesystem::path{} : p.parent_path();
+#elif defined(__linux__)
+      std::error_code ec;
+      auto const p{ std::filesystem::read_symlink("/proc/self/exe", ec) };
+      return ec ? std::filesystem::path{} : p.parent_path();
+#else
+      return {};
+#endif
+    }
+
+    bool existing_dir(std::filesystem::path const &p)
+    {
+      std::error_code ec;
+      return std::filesystem::is_directory(p, ec);
+    }
+
     struct cascade
     {
       std::mutex m; // CascadeClassifier::detectMultiScale isn't const-safe
@@ -475,10 +508,13 @@ namespace cvlab
 
   std::string cascade_dir()
   {
-    // $CVLAB_CASCADES overrides the directory found when libcvlab was built
-    // (OpenCV's own install prefix, see bb/cvlab/native.clj).
+    // $CVLAB_CASCADES overrides a release folder's share/haarcascades, then
+    // the directory found when libcvlab was built (OpenCV's install prefix,
+    // see bb/cvlab/native.clj).
     auto const *d{ std::getenv("CVLAB_CASCADES") };
     if(d && *d) return std::string{ d };
+    auto const local{ executable_dir() / "share" / "haarcascades" };
+    if(!local.empty() && existing_dir(local)) return local.string();
 #ifdef CVLAB_DEFAULT_CASCADES
     return CVLAB_DEFAULT_CASCADES;
 #else
@@ -556,7 +592,10 @@ namespace cvlab
   std::string model_dir()
   {
     auto const *d{ std::getenv("CVLAB_MODELS") };
-    return d && *d ? std::string{ d } : std::string{ "target/models" };
+    if(d && *d) return std::string{ d };
+    auto const local{ executable_dir() / "models" };
+    if(!local.empty() && existing_dir(local)) return local.string();
+    return std::string{ "target/models" };
   }
 
   cv::Mat detect_objects(cv::Mat const &m, std::string const &dir, int input_width, double min_confidence)

@@ -1,7 +1,7 @@
 {:paths ["bb"]
  :min-bb-version "1.12.0"
  :tasks
- {:requires ([babashka.fs :as fs] [cvlab.jank :as jank] [cvlab.tests :as tests] [cvlab.checks :as checks])
+ {:requires ([babashka.fs :as fs] [cvlab.jank :as jank] [cvlab.release :as release] [cvlab.tests :as tests] [cvlab.checks :as checks])
   native   (cvlab.native/build! :qt)
   imgui:deps {:requires ([cvlab.imgui-deps :as imgui]) :task (imgui/build!)}
   build:example (jank/build! (first *command-line-args*))
@@ -20,6 +20,7 @@
   test:bb  {:requires ([cvlab.env-test] [cvlab.overlay-test] [clojure.test :as t])
             :task (when-not (t/successful? (t/run-tests 'cvlab.env-test 'cvlab.overlay-test))
                     (System/exit 1))}
+  release  (release/release!)
   clean    (doseq [path (fs/glob "target" "*")
                    :when (or (= ["--all"] *command-line-args*)
                              (not (#{"deps" "fixtures"} (fs/file-name path))))]

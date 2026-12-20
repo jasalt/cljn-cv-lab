@@ -103,6 +103,7 @@ nix develop -c bb dev qt --camera 0  # or --file clip.avi (loops); same for imgu
 nix develop -c bb dev qt --youtube 'https://www.youtube.com/watch?v=dfVK7ld38Ys'
 nix develop -c bb run qt.main        # AOT binary target/qt.main (no nREPL)
 nix develop -c bb run imgui.main     # AOT binary target/imgui.main
+nix develop -c bb release             # macOS standalone folder + zip in release/
 nix develop -c bb test               # all tests (or core / qt / imgui / names)
 nix develop -c bb check:boundary     # toolkit isolation; runs first in bb test
 nix develop -c bb test:bb            # build tooling tests
@@ -296,6 +297,16 @@ handles leak in any variant. Not compared with Python/PySide yet.
   from the same directory, so run it through `bb run` (which sets
   `LD_LIBRARY_PATH`) or set that yourself. It stays up until the window is
   closed; offscreen it runs until killed.
+- `bb release` assembles `release/cljn-cv-lab-macos-<arch>/` and a sibling
+  `.zip` for a GitHub release: the executable, all non-system dylibs (flattened
+  into `lib/` with `@rpath` install names, ad-hoc signed), only the Qt platform
+  and macOS style plugins, `qt.conf`, the default face cascade, and the
+  road-user model. Models and cascades are found next to the executable, so the
+  folder runs from any working directory with no Nix environment. It needs a
+  macOS host and Nix dev shell to build; transparent zipping is via `ditto`.
+  Downloaded GitHub artifacts still get Gatekeeper quarantine: ad-hoc signing
+  is not Apple notarization, so users may need to right-click Open or run
+  `xattr -dr com.apple.quarantine cljn-cv-lab-macos-<arch>`.
 - Not measured: startup time to first frame, or a comparison with an
   equivalent Python/PySide script (plan open question 3). `bb bench` covers
   per-frame cost only.

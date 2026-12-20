@@ -8,6 +8,7 @@
 
 # Build / dev
 target/
+release/
 /imgui.ini
 .nrepl-port
 .direnv/
