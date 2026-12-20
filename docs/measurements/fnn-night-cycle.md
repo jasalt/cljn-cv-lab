@@ -4,31 +4,33 @@
 
 ![FNN crosswalk with violet boundary and yellow gate](../img/fnn-night-gate.jpg)
 
-The FNN logo in the rainy still is outside the zone; it was not visible in this night view. Keep the existing mask for broadcasts with that logo. ANN's live banner and logo masks fit the supplied ANN still, not its off-air montage. [Do not use this pair for calibration or timing](2026-12-20-detector-fixture-1.md).
+The geometry was checked by eye on the crop above. The FNN logo was not visible in this night recording; the mask in `traffic.edn` was checked against the FNN still, where the logo sits at x 0.966–0.993, y 0.923–0.974 inside the mask. [ANN is off-air in this recording, so it cannot be used for calibration or timing](2026-12-20-detector-fixture-1.md).
 
 ## Manual labels
 
-Use the lower foreground signal's successive green onsets, [107.6, 227.6) s from clip start. Inspected approach frames and a time strip sampling the gate every 100 ms, then checked vehicle passages in closer crops. Approximate times in seconds, using the bottom of the vehicle rather than its roof:
+One reviewer, one pass. The clip window is [107.6, 227.6) s, which is one 120 s signal period: the green light at lower left is on 0–15.6 s, 107.6–135.7 s and from 227.6 s. Each event was read from frames at 0.5 s steps around the crossing, using where the vehicle's rear or front meets the yellow gate. Times are good to about ±0.3 s. I scanned a 100 ms strip along the gate for missed vehicles; it showed nothing extra, but the label set is not independently double-checked.
 
-| Direction | Class | Crossings |
+| Direction | Class | Crossing time (s) |
 |---|---|---|
-| Positive | car | 111.3, 112.3 |
-| Negative | car | 118.2, 126.4, 140.3, 197.2, 199.3, 204.9 |
-| Negative | box truck | 122.5, 207.5 |
+| Positive (towards camera) | car | 112.2 (taxi), 114.2 (white car) |
+| Negative (away) | car | 118.0, 126.0, 140.1, 196.5, 198.8, 204.4 |
+| Negative | box truck | 122.2, 206.8 |
 
-No pedestrians crossed the gate. These are local labels, not identities or correspondences to ANN. The outbound box trucks cannot establish the advertising truck's delay.
+No pedestrian crossed the gate. A black car and a pedestrian near the gate's left end at 197–198 s did not cross it. These are local labels only.
 
 ## Replay results
 
-YOLOv4-tiny, confidence 0.25, every third frame. Count a hit once per manual event with matching class and direction within one second. These are **crossing** metrics, not frame-level detector recall. The tracker starts empty at the cycle boundary.
+YOLOv4-tiny, confidence 0.25, every third frame, tracker empty at the cycle start. A detected crossing is a **hit** when the class and direction match a label within 1 s, each label used once. These are crossing metrics, not frame-level recall.
 
-| Width | Cars + / − | Trucks − | People − | Hits / 10 | False events | Total minus truth |
-|---|---:|---:|---:|---:|---:|---:|
-| 416 | 0 / 0 | 0 | 0 | 0 | 0 | −10 |
-| 640 | 1 / 1 | 0 | 3 | 1 | 4 | −5 |
-| 960 | 3 / 4 | 0 | 0 | 6 | 1 | −3 |
+| Width | Hits / 10 | False events | Missed |
+|---|---:|---:|---|
+| 416 | 0 | 0 | all |
+| 640 | 1 | 4 | 9 |
+| 960 | 5 | 2 | 5 |
 
-At 640 only the outbound car at 204.8 s matched. The apparent pedestrians at 118.4, 140.3 and 197.9 s coincide with outbound cars. At 960 both incoming cars matched, but a spurious incoming event at 198.5 s occurred during outbound traffic. Neither truck was counted at any width. Even 960 is unsuitable for verified counts here. Keep the live default unchanged pending daytime and throughput measurements.
+- **640:** the only hit is the car at 204.8 s. Three of the four false events are cars labelled `person` at 118.4, 140.3 and 197.9 s, in the right place and direction but the wrong class. The fourth is a spurious incoming car at 197.9 s. Ignoring class, 640 would score 4 hits and 1 false.
+- **960:** misses are the white car at 114.2 s, both trucks, the car at 140.1 s and the car at 198.8 s. False events are a second incoming car at 112.3 s and an incoming car at 198.5 s.
+- Neither truck was counted at any width. Even 960 is unsuitable for verified counts. The live default is unchanged pending daytime fixtures and a better detector.
 
 To repeat with the local recording, set `:fnn :detector :size` to 13, 20 or 30 in a copy of `traffic.edn` (units of 32 px). The line selection assumes the same uninterrupted 30 fps source and stride 3.
 

@@ -95,7 +95,7 @@ nix develop -c bb run traffic.main traffic.edn  # two YouTube feeds; requires yt
 This is a separate executable from `qt.main`. The starter config shows local
 tracks and counts with broadcast-logo masks. The FNN gate spans the far-left
 crosswalk; positive means entering the intersection. [Night replay results](docs/measurements/fnn-night-cycle.md)
-show missed vehicles and false pedestrian crossings. ANN's zone is provisional;
+show missed trucks and cars, and cars classified as people. ANN's zone is provisional;
 fusion stays off until you provide reference images and matching road landmarks. See the [dual-camera plan](docs/dual-camera-plan.md) for calibration,
 alignment and field-validation requirements.
 
