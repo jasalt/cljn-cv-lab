@@ -37,3 +37,9 @@ bb run replay.main config.edn fnn target/recordings/fixture-1/fnn.ts target/all.
 head -n 2276 target/all.edn | tail -n 1200 > target/cycle.edn
 bb run replay.main config.edn fnn target/cycle.edn
 ```
+
+## Separate rain stress check (not part of the cycle)
+
+The [supplied rainy FNN still](../img/multicam-fnn-0s.jpg) shows dense umbrella queues and a white advertising truck. Resized to 1280×720 and encoded as a single MJPEG frame, YOLOv4-tiny at 0.25 found 0, 0, 0, 1 and 0 people at widths 416, 640, 960, 1280 and 1600 respectively. At 1280 the truck was labeled **bus** (0.499); the truck-class boxes at 960, 1280 and 1600 were elsewhere.
+
+A second check used nine overlapping 640×360 MJPEG crops starting at x = 0/320/640 and y = 0/180/360. At widths 416/640/960 the raw person detections summed to 0/3/1 across all crops, before deduplication. At 640 the central crop still labeled the truck as a bus (0.344). Neither increased width nor nine passes recovered the crowd. This single image rejects those settings as a solution for this scene, not as a general model comparison.
