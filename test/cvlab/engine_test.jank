@@ -58,6 +58,22 @@
       (engine/start! {:kind :pattern :width 96 :height 64})
       (until! "replacement" #(and @engine/current (= 96 (:width (cv/size (:frame @engine/current))))))
       (finally (engine/shutdown!)))
+    (let [stamps (atom [])
+          ctx (engine/make {:timestamps? true
+                            :process (fn [m stamp] (swap! stamps conj stamp) m)})]
+      (try
+        (engine/start! ctx {:kind :pattern :width 32 :height 24})
+        (loop [left 500]
+          (when (< (count @stamps) 3)
+            (check "stamped frames" (pos? left))
+            (cv/sleep-ms 10)
+            (recur (dec left))))
+        (let [xs (take 3 @stamps) t (map :acquired-ms xs)]
+          (check "stamp keys" (every? #(and (integer? (:acquired-ms %)) (= 1 (:generation %))
+                                            (nil? (:source-ms %)) (not (contains? % :timestamp-ms))) xs))
+          (check "frame ids" (= [0 1 2] (map :frame-id xs)))
+          (check "monotonic acquisition" (apply <= t)))
+        (finally (engine/shutdown! ctx))))
     (check "sources closed" (zero? (cv/open-count)))
     (check "no frame leaks" (= base (cv/live-count)))
     (println "engine frames, errors, sources, snapshot and leaks passed")))

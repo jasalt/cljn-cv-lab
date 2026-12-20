@@ -56,12 +56,18 @@
         (notify! ctx))
       (cv/sleep-ms 100))))
 
+(defn- media-ms [ctx src]
+  ;; Backends report -1 or NaN when they have no media clock.
+  (when (:timestamps? ctx)
+    (let [ms (cv/position-ms src)] (when (>= ms 0) ms))))
+
 (defn- grab! [ctx worker src n]
+  ;; Stamped at read, before the frame waits for inference.
   (let [m (cv/grab src)]
     (try
       {:frame m :stamp {:frame-id n :generation (:generation worker)
-                        :timestamp-ms (long (* 1000 (cv/now-seconds)))
-                        :source-ms (when (:timestamps? ctx) (cv/position-ms src))}}
+                        :acquired-ms (long (* 1000 (cv/now-seconds)))
+                        :source-ms (media-ms ctx src)}}
       (catch cpp/jank.runtime.object_ref e (cv/release! m) (throw e)))))
 
 (defn- produce! [ctx worker spec]

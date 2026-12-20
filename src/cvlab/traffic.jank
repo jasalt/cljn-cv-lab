@@ -56,7 +56,7 @@
   ;; One closure per worker generation; never put native handles in history.
   (let [tracker (atom {}) last-check (atom nil)]
     (fn [frame stamp]
-      (let [size (cv/size frame) t (:timestamp-ms stamp)
+      (let [size (cv/size frame) t (:acquired-ms stamp) stamp (assoc stamp :timestamp-ms t)
             {:keys [reference masks detector record]} config
             _ (when (and reference (>= (- t (:time @last-check -5000)) 5000))
                 (reset! last-check {:time t :valid? (<= 0 (cv/reference-drift frame reference) 12)}))
