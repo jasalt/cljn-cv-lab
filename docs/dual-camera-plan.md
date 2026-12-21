@@ -48,7 +48,7 @@ Start with two Qt canvases, status lines, reconnect controls and overlays for tr
 
 ### 3 — One spatial transform, with a validity check
 
-Use the **FNN image as the reference plane**, not a metric map. Save a clean reference image per camera (`:reference`) at processing resolution. Supply top-level `:pairs` as `[ann-x ann-y fnn-x fnn-y]` rows in those pixels. Use at least four spread-out non-collinear road landmarks, preferably more, reserving independent points for validation. Start with configuration files; for interactive selection invert `scene/fit` and reject clicks in letterboxing.
+Use the **FNN image as the reference plane**, not a metric map. Save a clean reference image per camera (`:reference`) at processing resolution. Supply top-level `:pairs` as `[ann-x ann-y fnn-x fnn-y]` rows in those pixels. Use at least four spread-out non-collinear road landmarks, preferably more, reserving independent points for validation. Start with configuration files; for interactive selection invert `scene/fit` and reject clicks in letterboxing. The live window's Pairs tab now does this: pairs are clicked on stills of the two feeds, saved with `:offset-ms` to `<config>.scene.edn`, and fused live. The fit is least squares; the tab reports the held-out error of each pair against the 35 px match gate and names the worst pair only from 8 pairs, because with 5 a single bad pair bent every fit in testing. `:reference` is still set by hand.
 
 Fit ANN → FNN using native `findHomography` with RANSAC and return nine doubles. Apply the matrix in jank (`cvlab.fusion`); reject invalid denominators. Draw gates in FNN, not separately calibrated world coordinates. Only add FNN → map if physical distances are needed. Do not report pixels as metres.
 
