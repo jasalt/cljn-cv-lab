@@ -161,6 +161,12 @@
    default: road users. Other ids are listed in darknet's coco.names."
   {0 :person 1 :bicycle 2 :car 3 :motorcycle 5 :bus 7 :truck})
 
+(def visdrone-classes
+  "Class ids of VisDrone-trained YOLOv8 packages (aerial views, small people)
+   for detect-objects :classes. Ids 0 pedestrian and 1 people (a person in a
+   group) both map to :person."
+  {0 :person 1 :person 3 :car 4 :car 5 :truck 8 :bus 9 :motorcycle})
+
 (defn detect-objects
   "Road users in frame m (COCO YOLOv4-tiny through cv::dnn) as a vector of
    {:class :car :confidence 0.83 :x :y :width :height} in m's pixel

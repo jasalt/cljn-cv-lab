@@ -4,7 +4,7 @@
 
    bb run coreml-bench target/recordings/<x>/fnn.ts [frames] [model ...]
    models default to YOLOv4-tiny, then yolo11s-960-fp16.mlpackage@gpu and @ne.
-   Frame i is media frame 30*i. With a dump=<dir> argument, each model's
+   Frame i is media frame 30*i. With classes=visdrone the model's ids are VisDrone's. With a dump=<dir> argument, each model's
    detections per frame go to <dir>/<model>.edn for overlays."
   (:require [clojure.string]
             [cvlab.vision :as cv]))
@@ -21,8 +21,12 @@
              (let [m (cv/grab src)] (dotimes [_ 29] (cv/release! (cv/grab src))) m)))
       (finally (cv/close! src)))))
 
+(def class-map (atom nil))
+
 (defn- detect [m model]
-  (cv/detect-objects m (cond-> {:input-width 640 :min-confidence 0.25} model (assoc :model model))))
+  (cv/detect-objects m (cond-> {:input-width 640 :min-confidence 0.25}
+                         model (assoc :model model)
+                         @class-map (assoc :classes @class-map))))
 
 (defn- alone [xs model dump]
   ;; "" also means YOLOv4-tiny, so tiny can be listed among other models.
@@ -55,9 +59,11 @@
   (let [n (or (some-> n parse-long) 30)
         xs (frames path n)
         dump (some #(when (clojure.string/starts-with? % "dump=") (subs % 5)) args)
-        models (remove #(clojure.string/starts-with? % "dump=") args)
+        classes (some #(when (= % "classes=visdrone") cv/visdrone-classes) args)
+        models (remove #(or (clojure.string/starts-with? % "dump=") (clojure.string/starts-with? % "classes=")) args)
         models (or (seq models) [nil "yolo11s-960-fp16.mlpackage@gpu" "yolo11s-960-fp16.mlpackage@ne"])]
     (try
+      (reset! class-map classes)
       (doseq [m models] (alone xs m dump))
       (when (> (count (remove nil? models)) 1) (together xs (vec (remove nil? models)) 10))
       (finally (doseq [m xs] (cv/release! m))))))
