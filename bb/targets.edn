@@ -27,6 +27,8 @@
  "qt.panel-test"    {:ns cvlab.qt.panel-test    :flavour :qt :success "^panel controls and pipeline atom stay in sync$"}
  "qt.window-test"   {:ns cvlab.qt.window-test   :flavour :qt :success "^window frames, live process, sources and errors passed$"}
  "qt.canvas-test"   {:ns cvlab.qt.canvas-test   :flavour :qt :success "^canvas draws Mat frames with overlays from data$"}
+ "label.main"      {:ns cvlab.qt.label         :flavour :qt}
+ "qt.label-test"    {:ns cvlab.qt.label-test    :flavour :qt :success "^label window scrubs, marks, boxes, saves and closes$"}
  "windows-demo"     {:ns cvlab.qt.windows-demo  :flavour :qt}
  "qt.tabs-test"     {:ns cvlab.qt.tabs-test     :flavour :qt :success "^tabs switch pages, check exclusively and draw icons$"}
  "qt.detect-test"   {:ns cvlab.qt.detect-test   :flavour :qt :success "^face detection step, overlays and errors passed$"}}

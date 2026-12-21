@@ -1,0 +1,150 @@
+(ns cvlab.qt.label-test
+  "Offscreen: the label window scrubs a recording, marks crossings, boxes
+   crowds with a mouse drag, lists and deletes labels, saves after every
+   change, reloads them, reports a failed save, and cleans up."
+  (:require [cljn-qt.core :as qt]
+            [cljn-qt.test :as t]
+            [cvlab.labels :as labels]
+            [cvlab.qt.label :as label]
+            [cvlab.scene :as scene]
+            [cvlab.vision :as cv])
+  (:include "filesystem"))
+
+(cpp/raw "namespace cvlab_label_test {
+inline void make_dir(std::string const &p) { std::filesystem::create_directory(p); }
+inline void remove_dir(std::string const &p) { std::filesystem::remove_all(p); }
+}")
+
+(defonce failures (atom []))
+(defn- check [label ok] (when-not ok (swap! failures conj label)) ok)
+
+(defn- steps [ms & fs]
+  (if (empty? fs)
+    (qt/stop!)
+    (qt/later! ms (fn []
+                    (try ((first fs))
+                         (catch cpp/jank.runtime.object_ref ex
+                           (swap! failures conj (str "step threw: " (or (ex-message ex) (pr-str ex)))))
+                         (catch cpp/std.exception ex
+                           (swap! failures conj (str "step threw: " (cpp/.what ex)))))
+                    (apply steps ms (rest fs))))))
+
+(defonce window (atom nil))
+(defonce closed (atom false))
+
+(defn- shown-frame [] (:frame @(:view @window)))
+
+(defn- widget-point
+  "Widget pixel of image pixel [ix iy] in the canvas."
+  [[ix iy]]
+  (let [{:keys [width height]} @(:view @window)
+        size (qt/get (:canvas @window) :size)
+        {:keys [scale x y]} (scene/fit width height (:width size) (:height size))]
+    [(+ x (* scale ix)) (+ y (* scale iy))]))
+
+(defn -main [& _]
+  (let [video (str "target/label-test.avi")
+        labels-file (labels/path-for video)
+        live0 (cv/live-count)]
+    (when (cv/file-exists? labels-file) (cv/rename-file! labels-file (str labels-file ".old")))
+    (check "write video" (cv/write-test-video! video {:width 160 :height 120 :frames 20 :fps 10}))
+    (qt/run!
+      (fn []
+        (reset! window (label/open! video {:on-close (fn [] (reset! closed true))}))
+        (let [ids (:ids @window)]
+          (steps 250
+            ;; Frame 0 shows once decoded.
+            (fn []
+              (check "first frame shown" (= 0 (shown-frame)))
+              (check "title names the recording" (= "Label: label-test.avi" (qt/get (:window @window) :window-title)))
+              (check "slider spans the recording" (= 19 (qt/get (:slider ids) :maximum)))
+              (t/drag! (:slider ids) 7))
+            (fn []
+              (check "slider drag shows that frame" (= 7 (shown-frame)))
+              (check "position label follows" (= "frame 7 of 19   0.7 s" (qt/get (:where ids) :text)))
+              (t/click! (:mark ids)))
+            ;; Mark a crossing with the default class and direction.
+            (fn []
+              (let [l @(:labels @window)]
+                (check "crossing added at the shown frame"
+                       (= [{:id 1 :frame 7 :class :car :direction :positive}] (:events l))))
+              (check "saved to disk after the change" (= (:events @(:labels @window)) (:events (labels/load! video))))
+              (check "list shows it" (= 1 (count (qt/items (:list ids)))))
+              (t/choose-value! (:class ids) :bus)
+              (t/choose-value! (:direction ids) :negative)
+              (t/drag! (:slider ids) 12))
+            (fn []
+              (t/click! (:mark ids)))
+            ;; A crowd box by dragging 20,10 -> 100,70 (image pixels).
+            (fn []
+              (check "second crossing uses the chosen class"
+                     (= [:bus :negative] ((juxt :class :direction) (second (:events @(:labels @window))))))
+              (let [[ax ay] (widget-point [20 10]) [bx by] (widget-point [100 70])
+                    c (:canvas @window)]
+                (t/mouse! c :move ax ay :none)
+                (t/mouse! c :press ax ay :left)
+                (t/mouse! c :move (/ (+ ax bx) 2) (/ (+ ay by) 2) :left)
+                (t/mouse! c :move bx by :left)
+                (t/mouse! c :release bx by :left))
+              (let [[x y bw bh] @(:pending @window)]
+                (check "drag made a pending box"
+                       (and (< (abs (- x 20)) 1.5) (< (abs (- y 10)) 1.5) (< (abs (- bw 80)) 2.5) (< (abs (- bh 60)) 2.5))))
+              (qt/set! (:people ids) :value 9)
+              (t/click! (:add-box ids)))
+            (fn []
+              (let [crowd (:crowd @(:labels @window))]
+                (check "crowd label added with its count" (and (= 1 (count crowd)) (= 9 (:count (first crowd)))))
+                (check "crowd label is on the shown frame" (= 12 (:frame (first crowd))))
+                (check "box is integer image pixels" (every? integer? (:box (first crowd)))))
+              (check "pending box cleared after adding" (nil? @(:pending @window)))
+              (check "list shows three labels" (= 3 (count (qt/items (:list ids)))))
+              (check "reloading from disk gives the same labels" (= @(:labels @window) (labels/load! video)))
+              ;; Add without a box: nothing changes.
+              (t/click! (:add-box ids))
+              (check "add without a box adds nothing" (= 1 (count (:crowd @(:labels @window)))))
+              (check "and says why" (re-find #"Draw a box" (qt/get (:status ids) :text)))
+              ;; A box in the letterbox bar is ignored.
+              (let [c (:canvas @window) size (qt/get c :size)]
+                (t/mouse! c :press 1 (/ (:height size) 2) :left)
+                (t/mouse! c :release 1 (/ (:height size) 2) :left))
+              (check "press in the letterbox starts no box" (nil? @(:pending @window)))
+              ;; Selecting a label jumps to its frame.
+              (t/drag! (:slider ids) 0))
+            (fn []
+              (check "back at frame 0" (= 0 (shown-frame)))
+              (t/choose-value! (:list ids) 1))
+            (fn []
+              (check "choosing a label jumps to its frame" (= 7 (shown-frame)))
+              (check "slider follows the jump" (= 7 (qt/get (:slider ids) :value)))
+              (t/click! (:delete ids)))
+            (fn []
+              (check "delete removes the selected label" (= [2] (mapv :id (:events @(:labels @window)))))
+              (check "delete is saved" (= @(:labels @window) (labels/load! video)))
+              (t/click! (:delete ids)))
+            (fn []
+              (check "delete with no selection says so" (re-find #"Select a label" (qt/get (:status ids) :text))))
+            ;; Saving into a missing directory fails visibly and keeps labels in memory.
+            (fn []
+              (let [before @(:labels @window)]
+                ;; Make the label file path a directory so the rename cannot succeed.
+                (cv/rename-file! labels-file (str labels-file ".keep"))
+                (cpp/cvlab_label_test.make_dir labels-file)
+                (t/choose-value! (:class ids) :truck)
+                (t/click! (:mark ids))
+                (check "failed save is reported" (re-find #"NOT SAVED" (qt/get (:status ids) :text)))
+                (check "failed save keeps the label in memory" (= (inc (count (:events before))) (count (:events @(:labels @window)))))
+                (cpp/cvlab_label_test.remove_dir labels-file)
+                (cv/rename-file! (str labels-file ".keep") labels-file)))
+            (fn []
+              ((:close! @window)))
+            (fn []
+              (check "close callback ran" @closed)
+              (check "window destroyed" (not (qt/alive? (:window @window))))
+              (check "scrubber source closed" (= 0 (cv/open-count)))
+              (check "close twice is harmless" (nil? ((:close! @window)))))))))
+    (check "no handles leaked" (= live0 (cv/live-count)))
+    (when (cv/file-exists? labels-file) (cv/rename-file! labels-file (str labels-file ".done")))
+    (if (empty? @failures)
+      (println "label window scrubs, marks, boxes, saves and closes")
+      (do (println "label test FAILED:" (pr-str @failures))
+          (throw (ex-info "label test failed" {:failures @failures}))))))

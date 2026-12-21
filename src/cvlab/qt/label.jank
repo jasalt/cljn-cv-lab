@@ -1,0 +1,221 @@
+(ns cvlab.qt.label
+  "The label window: a separate top-level window for hand-labelling one
+   recording. A slider scrubs frames (decoded off the GUI thread, latest
+   request wins), 'Mark crossing' records a gate crossing of the chosen class
+   and direction at the shown frame, and dragging on the image draws a box
+   around a crowd; type how many people it holds and 'Add box'. Labels are a
+   `cvlab.labels` value in an atom, saved next to the recording after every
+   change. Other windows can watch that atom.
+
+     (def w (label/open! \"target/recordings/x/fnn.ts\" {}))
+     (add-watch (:labels w) :status (fn [_ _ _ labels] ...))   ; any thread
+     ((:close! w))
+
+   Slider keys step frames: Left/Right one, Page Up/Down one second."
+  (:require [cljn-qt.core :as qt]
+            [cljn-qt.ui :as ui]
+            [clojure.string :as str]
+            [cvlab.labels :as labels]
+            [cvlab.qt.canvas :as canvas]
+            [cvlab.scene :as scene]
+            [cvlab.scrub :as scrub]
+            [cvlab.vision :as cv]))
+
+(def event-classes [:car :bus :truck :motorcycle :bicycle :person])
+(def event-directions [:positive :negative])
+
+(defn- base-name [path]
+  (let [p (str path) i (str/last-index-of p "/")] (if i (subs p (inc i)) p)))
+
+(defn- seconds [frame fps] (if fps (/ frame fps) 0.0))
+
+(defn- one-decimal [x] (format "{:.1f}" (double x)))
+
+(defn- normalize
+  "Box [x y w h] between two image points, clamped to a width x height image."
+  [[ax ay] [bx by] width height]
+  (let [x0 (max 0.0 (min ax bx)) y0 (max 0.0 (min ay by))
+        x1 (min (double width) (max ax bx)) y1 (min (double height) (max ay by))]
+    [x0 y0 (- x1 x0) (- y1 y0)]))
+
+(defn- item-text [{:keys [id frame] :as label} fps]
+  (str "#" id "  frame " frame "  " (one-decimal (seconds frame fps)) " s  "
+       (if (:box label)
+         (str (:count label) " people" (when (:note label) (str " - " (:note label))))
+         (str (name (:class label)) " " (name (:direction label))))))
+
+(defn- list-items [{:keys [events crowd]} fps]
+  (mapv (fn [l] {:text (item-text l fps) :value (:id l)})
+        (sort-by (juxt :frame :id) (concat events crowd))))
+
+(defn- box-lines [x y scale [bx by bw bh] color width]
+  (let [p (fn [u v] [(+ x (* scale u)) (+ y (* scale v))])]
+    [:polyline color width [(p bx by) (p (+ bx bw) by) (p (+ bx bw) (+ by bh)) (p bx (+ by bh)) (p bx by)]]))
+
+(defn- scene-commands
+  "Drawing commands for a w x h canvas: the frame, this frame's crowd boxes
+   and events, the pending box and the box being dragged."
+  [{:keys [mat width height frame]} labels-now pending drag w h]
+  (if-not mat
+    [[:background "#101010"]]
+    (let [{:keys [scale x y]} (scene/fit width height w h)
+          here (labels/at-frame labels-now frame)
+          drawn (when drag (normalize (:a drag) (:b drag) width height))]
+      (cond-> [[:background "#101010"] [:image mat]]
+        true (into (mapcat (fn [{:keys [box count]}]
+                             [(box-lines x y scale box "#00e676" 2)
+                              [:text "#00e676" 16 [(+ x (* scale (box 0)) 3) (+ y (* scale (box 1)) 16)] (str count)]])
+                           (:crowd here)))
+        true (into (map-indexed (fn [i {:keys [class direction]}]
+                                  [:text "#ff5252" 16 [(+ x 8) (+ y 20 (* 20 i))]
+                                   (str "crossing: " (name class) " " (name direction))])
+                                (:events here)))
+        pending (conj (box-lines x y scale pending "#ffcc00" 2))
+        drawn (conj (box-lines x y scale drawn "#ffffff" 1))))))
+
+(defn open!
+  "Open a label window on the recording at video-path. opts: :on-close (called
+   after the window is gone). Returns {:window :labels :goto! :close! :ids
+   :scrub :canvas}; :labels is an atom holding the `cvlab.labels` data."
+  [video-path {:keys [on-close]}]
+  (let [video (str video-path)
+        scrubber (scrub/open! video)
+        fps (:fps scrubber)
+        frame-total (:count scrubber)
+        labels-atom (atom (labels/load! video))
+        view (atom {})            ; the frame on screen: {:mat :width :height :frame}
+        pending (atom nil)        ; a finished box waiting for its count
+        drag (atom nil)           ; {:a :b} while the mouse is down
+        closed? (atom false)
+        tree [:QWidget {:object-name "label-window" :window-title (str "Label: " (base-name video)) :layout [:vbox {:margins 6}]}
+              [:QLabel {:id :where :object-name "where"}]
+              [:QSlider {:id :slider :object-name "frame-slider" :orientation :horizontal
+                         :minimum 0 :maximum (dec frame-total) :page-step (int (or fps 30)) :value 0}]
+              [:QWidget {:layout [:hbox {:margins 0}]}
+               [:QLabel {:text "Gate crossing:"}]
+               [:QComboBox {:id :class :object-name "event-class"
+                            :items (mapv (fn [c] {:text (name c) :value c}) event-classes)}]
+               [:QComboBox {:id :direction :object-name "event-direction"
+                            :items (mapv (fn [d] {:text (name d) :value d}) event-directions)}]
+               [:QPushButton {:id :mark :object-name "mark-crossing" :text "Mark crossing"}]
+               [:QWidget {:stretch 1}]
+               [:QLabel {:text "People in box:"}]
+               [:QSpinBox {:id :people :object-name "people" :minimum 0 :maximum 5000 :value 0}]
+               [:QPushButton {:id :add-box :object-name "add-box" :text "Add box"}]]
+              [:QWidget {:layout [:hbox {:margins 0}] :stretch 1}
+               [:QWidget {:id :canvas-host :layout [:vbox {:margins 0}] :stretch 3}]
+               [:QWidget {:layout [:vbox {:margins 0}] :stretch 1}
+                [:QListWidget {:id :list :object-name "label-list" :stretch 1}]
+                [:QPushButton {:id :delete :object-name "delete-label" :text "Delete selected"}]]]
+              [:QLabel {:id :status :object-name "status" :word-wrap true}]]
+        {win :root ids :ids} (ui/build tree)
+        status! (fn [text] (when (qt/alive? (:status ids)) (qt/set! (:status ids) :text text)))
+        show-where! (fn []
+                      (let [n (:frame @view)]
+                        (qt/set! (:where ids) :text
+                                 (if n (str "frame " n " of " (dec frame-total) "   " (one-decimal (seconds n fps)) " s")
+                                     "loading..."))))
+        repaint! (fn [c] (canvas/update! c))
+        c (canvas/make (fn [_ w h] (scene-commands @view @labels-atom @pending @drag w h))
+                       {:object-name "label-canvas" :minimum-size {:width 480 :height 300} :stretch 1}
+                       (:canvas-host ids))
+        refresh-list! (fn []
+                        (let [selected (qt/current-data (:list ids))]
+                          (qt/quietly (:list ids)
+                                      (fn []
+                                        (qt/set-items! (:list ids) (list-items @labels-atom fps))
+                                        (when selected (qt/select-value! (:list ids) selected))))))
+        request! (fn [n]
+                   (scrub/request! scrubber n
+                     (fn [{:keys [frame mat error]}]
+                       (qt/later! 0
+                         (fn []
+                           (cond
+                             (or @closed? (not (qt/alive? win)))
+                             (when mat (cv/release! mat))
+                             error (status! (str "Can't show frame " frame ": " error))
+                             :else
+                             (let [old (:mat @view) size (cv/size mat)]
+                               (reset! view {:mat mat :width (:width size) :height (:height size) :frame frame})
+                               (when old (cv/release! old))
+                               (show-where!)
+                               (repaint! c))))))))
+        goto! (fn [n]
+                (let [n (max 0 (min (dec frame-total) n))]
+                  (qt/set-quiet! (:slider ids) :value n)
+                  (request! n)))
+        ;; Apply f to the labels, save, redraw. True when the change was made.
+        change! (fn [f]
+                  (try
+                    (let [new (swap! labels-atom f)]
+                      (try (labels/save! video new)
+                           (status! (str "Saved " (:events (labels/summary new)) " crossings and "
+                                         (:crowd (labels/summary new)) " crowd boxes to " (base-name (labels/path-for video))))
+                           (catch :default _
+                             (status! (str "NOT SAVED: could not write " (labels/path-for video) ". Labels are in memory only."))))
+                      (refresh-list!)
+                      (repaint! c)
+                      true)
+                    (catch :default e
+                      (status! (str "Not added: " (or (ex-message e) "invalid label")))
+                      false)))
+        close! (fn []
+                 (when-not @closed?
+                   (reset! closed? true)
+                   (scrub/close! scrubber)
+                   (when-let [m (:mat @view)] (reset! view {}) (cv/release! m))
+                   (when (qt/alive? win) (qt/destroy! win))
+                   (when on-close (on-close))))]
+    (qt/on! (:slider ids) :value-changed (fn [n] (request! n)))
+    (qt/on! (:mark ids) :clicked
+            (fn []
+              (when-let [n (:frame @view)]
+                (change! (fn [l] (labels/add-event l n (qt/current-data (:class ids)) (qt/current-data (:direction ids))))))))
+    (qt/on! (:add-box ids) :clicked
+            (fn []
+              (let [n (:frame @view) box @pending]
+                (cond
+                  (nil? box) (status! "Draw a box on the image first (drag with the left mouse button).")
+                  n (let [rounded (mapv (fn [v] (int (+ 0.5 v))) box)]
+                      (when (change! (fn [l] (labels/add-crowd l n rounded (qt/get (:people ids) :value))))
+                        (reset! pending nil)
+                        (repaint! c)))))))
+    (qt/on! (:delete ids) :clicked
+            (fn []
+              (if-let [id (qt/current-data (:list ids))]
+                (change! (fn [l] (labels/remove-label l id)))
+                (status! "Select a label in the list first."))))
+    (qt/on! (:list ids) :current-row-changed
+            (fn [_]
+              (when-let [id (qt/current-data (:list ids))]
+                (when-let [l (first (filter (fn [x] (= id (:id x))) (concat (:events @labels-atom) (:crowd @labels-atom))))]
+                  (goto! (:frame l))))))
+    (canvas/on-mouse! c
+      (fn [{:keys [kind button point]}]
+        (cond
+          (and (= kind :press) (= button :left) point) (do (reset! drag {:a point :b point}) (repaint! c))
+          (and (= kind :press) (= button :right)) (do (reset! pending nil) (reset! drag nil) (repaint! c))
+          (and (= kind :move) @drag) (do (when point (swap! drag assoc :b point)) (repaint! c))
+          (and (= kind :release) @drag)
+          (let [{:keys [a b]} (swap! drag (fn [d] (if point (assoc d :b point) d)))
+                {:keys [width height]} @view
+                box (normalize a b width height)]
+            (reset! drag nil)
+            (reset! pending (when (and (>= (box 2) 4.0) (>= (box 3) 4.0)) box))
+            (repaint! c)))))
+    (qt/on-event! win :close (fn [_] (close!) nil))
+    (refresh-list!)
+    (show-where!)
+    (status! (str "Labels: " (base-name (labels/path-for video)) ". Drag on the image to box a crowd."))
+    (request! 0)
+    (qt/set! win :size {:width 900 :height 640})
+    (qt/show! win)
+    {:window win :labels labels-atom :goto! goto! :close! close! :ids ids :scrub scrubber :canvas c
+     :view view :pending pending}))
+
+(defn -main [& args]
+  (let [video (first args)]
+    (when-not video
+      (println "usage: label.main <recording.ts>")
+      (throw (ex-info "label.main needs a recording path" {})))
+    (qt/run! (fn [] (open! video {:on-close (fn [] (qt/stop!))})))))
