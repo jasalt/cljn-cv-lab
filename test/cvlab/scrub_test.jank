@@ -1,0 +1,71 @@
+(ns cvlab.scrub-test
+  (:require [cvlab.scrub :as scrub] [cvlab.vision :as cv]))
+
+(defonce failures (atom []))
+(defn- check [label ok] (when-not ok (swap! failures conj label)) ok)
+
+(defn- signature [m] (mapv (fn [[x y]] (cv/pixel m x y)) (for [x (range 4 160 12) y (range 4 120 12)] [x y])))
+
+(defn- wait-for
+  "Poll box (an atom) until it holds a non-nil value or 3 s pass; return it."
+  [box]
+  (loop [waited 0]
+    (cond @box @box
+          (>= waited 3000) nil
+          :else (do (cv/sleep-ms 5) (recur (+ waited 5))))))
+
+(defn- await-frame
+  "Request n and wait up to 3 s for its callback; returns {:frame :sig} or {:error}."
+  [s n]
+  (let [box (atom nil)]
+    (scrub/request! s n (fn [{:keys [mat] :as r}]
+                          (reset! box (if mat
+                                        (let [sig (signature mat)] (cv/release! mat) {:frame (:frame r) :sig sig})
+                                        r))))
+    (or (wait-for box) {:error "timeout"})))
+
+(defn -main [& _]
+  (let [path (str "target/scrub-test.avi")
+        live0 (cv/live-count)]
+    (check "write video" (cv/write-test-video! path {:width 160 :height 120 :frames 12 :fps 10}))
+    ;; Reference frames by plain sequential decoding.
+    (let [src (cv/open! {:kind :file :path path})
+          ref (vec (repeatedly 12 (fn [] (let [m (cv/grab src)] (try (signature m) (finally (cv/release! m)))))))
+          _ (cv/close! src)
+          s (scrub/open! path)]
+      (check "count and fps" (and (= 12 (:count s)) (< (abs (- 10.0 (:fps s))) 0.01)))
+      (check "frames differ" (not= (ref 0) (ref 7)))
+      (doseq [n [0 5 11 3 3 4 5 2 11 0]]
+        (let [r (await-frame s n)]
+          (check (str "frame " n " matches sequential decoding") (and (= n (:frame r)) (= (ref n) (:sig r))))))
+      ;; Burst: only the last request must be delivered with the right pixels;
+      ;; earlier ones may be skipped but never delivered out of order.
+      (let [seen (atom []) last-done (atom nil)]
+        (doseq [n [1 8 2 9 6]]
+          (scrub/request! s n (fn [{:keys [mat frame]}]
+                                (when mat (swap! seen conj [frame (signature mat)]) (cv/release! mat))
+                                (when (= frame 6) (reset! last-done true)))))
+        (check "burst ends on the last frame" (true? (wait-for last-done)))
+        (check "burst delivers the last frame correctly" (= [6 (ref 6)] (last @seen)))
+        (check "burst frames are all correct" (every? (fn [[n sig]] (= (ref n) sig)) @seen))
+        (check "burst frames arrive in request order"
+               (let [order {1 0 8 1 2 2 9 3 6 4} ranks (mapv (fn [[f _]] (order f)) @seen)]
+                 (= ranks (vec (sort ranks))))))
+      (check "frame outside the recording throws"
+             (try (scrub/request! s 12 identity) false (catch :default _ true)))
+      (check "negative frame throws"
+             (try (scrub/request! s -1 identity) false (catch :default _ true)))
+      (check "a throwing callback does not kill the worker"
+             (do (scrub/request! s 1 (fn [{:keys [mat]}] (cv/release! mat) (throw (ex-info "boom" {}))))
+                 (cv/sleep-ms 100)
+                 (= (ref 4) (:sig (await-frame s 4)))))
+      (scrub/close! s)
+      (scrub/close! s)
+      (check "request after close throws" (try (scrub/request! s 1 identity) false (catch :default _ true)))
+      (check "source closed" (= 0 (cv/open-count))))
+    (check "not seekable -> ex-info" (try (scrub/open! "target/no-such-video.avi") false (catch :default _ true)))
+    (check "no handles leaked" (= live0 (cv/live-count))))
+  (if (empty? @failures)
+    (println "scrub seeks, skips ahead and cleans up")
+    (do (println "scrub test FAILED:" (pr-str @failures))
+        (throw (ex-info "scrub test failed" {:failures @failures})))))

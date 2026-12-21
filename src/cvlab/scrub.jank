@@ -1,0 +1,68 @@
+(ns cvlab.scrub
+  "Random access to the frames of a recording without blocking the caller.
+
+     (def s (scrub/open! \"fnn.ts\"))
+     (scrub/request! s 3350 (fn [{:keys [frame mat error]}] ...))
+     (scrub/close! s)
+
+   One worker thread per recording. A request replaces any request that has
+   not started yet, so dragging a slider skips frames instead of queueing
+   them: only the last position is decoded. A request for the frame that
+   follows the last one decoded reads on without seeking (stepping and
+   playback). The callback runs on the worker thread and owns `mat`: it must
+   release it (cvlab.vision/release!) or pass it on. On a decode failure the
+   callback gets {:frame n :error message} and no mat."
+  (:require [cvlab.vision :as cv]))
+
+(defn open!
+  "Open the recording at path. Returns the scrubber, with :count and :fps."
+  [path]
+  (let [src (cv/open! {:kind :file :path path})
+        count (cv/frame-count src)]
+    (when-not count
+      (cv/close! src)
+      (throw (ex-info "scrub: not a seekable file" {:path path})))
+    (let [state (atom {:wanted nil :closed? false})
+          deliver! (fn [callback result]
+                     (try (callback result)
+                          (catch :default _
+                            (when-let [m (:mat result)] (cv/release! m)))))
+          worker (future
+                   (loop []
+                     (let [{:keys [wanted closed?]} @state]
+                       (cond
+                         closed? nil
+                         (nil? wanted) (do (cv/sleep-ms 4) (recur))
+                         :else
+                         (let [[n callback] wanted]
+                           ;; Only clear our own request: a newer one may have arrived.
+                           (swap! state (fn [s] (if (identical? wanted (:wanted s)) (assoc s :wanted nil) s)))
+                           (deliver! callback
+                                     (try
+                                       (when-not (= n (cv/next-frame src)) (cv/seek! src n))
+                                       {:frame n :mat (cv/grab src)}
+                                       (catch :default e
+                                         {:frame n :error (or (ex-message e) "decode failed")})))
+                           (recur))))))]
+      {:path path :src src :count count :fps (cv/fps src) :state state :worker worker})))
+
+(defn request!
+  "Ask for frame n (0-based) of the recording. Returns immediately. The
+   callback gets {:frame n :mat m} or {:frame n :error msg}. Throws for a
+   frame outside the recording or a closed scrubber."
+  [{:keys [count state]} n callback]
+  (when-not (and (integer? n) (< -1 n count))
+    (throw (ex-info "scrub: frame outside the recording" {:frame n :count count})))
+  (when (:closed? @state) (throw (ex-info "scrub: closed" {})))
+  (swap! state assoc :wanted [n callback])
+  nil)
+
+(defn close!
+  "Stop the worker (a request in progress finishes and is delivered; pending
+   ones are dropped) and close the file. Safe to call twice."
+  [{:keys [state worker src]}]
+  (when-not (:closed? @state)
+    (swap! state assoc :closed? true :wanted nil)
+    @worker
+    (cv/close! src))
+  nil)
