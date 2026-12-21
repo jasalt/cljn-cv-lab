@@ -1,0 +1,66 @@
+(ns cvlab.qt.tabs-test
+  "Offscreen: the page switcher shows one page at a time, buttons check
+   exclusively and follow select!, icons are drawn, the buttons are equal
+   width, one page hides the bar, and clicking a button switches the page."
+  (:require [cljn-qt.core :as qt]
+            [cljn-qt.test :as t]
+            [cvlab.qt.tabs :as tabs])
+  (:include "cljn_qt/native.hpp" "QImage" "QWidget"))
+
+(cpp/raw "namespace cvlab_tabs_test {
+inline bool save(long long id, QString const &path) { return jqt::widget(id)->grab().save(path); }
+}")
+
+(defonce failures (atom []))
+(defn- check [label ok] (when-not ok (swap! failures conj label)) ok)
+
+(defn- steps [ms & fs]
+  (if (empty? fs)
+    (qt/stop!)
+    (qt/later! ms (fn []
+                    (try ((first fs))
+                         (catch cpp/jank.runtime.object_ref ex
+                           (swap! failures conj (str "step threw: " (or (ex-message ex) (pr-str ex)))))
+                         (catch cpp/std.exception ex
+                           (swap! failures conj (str "step threw: " (cpp/.what ex)))))
+                    (apply steps ms (rest fs))))))
+
+(defn -main [& _]
+  (qt/run!
+    (fn []
+      (let [win (qt/make :QWidget {:layout :vbox :window-title "tabs test"})
+            single (qt/make :QWidget {:layout :vbox})
+            one (tabs/install! single [[:only "Only" :live (qt/make :QLabel {:text "only"})]])
+            a (qt/make :QLabel {:text "page a" :object-name "page-a"})
+            b (qt/make :QLabel {:text "page b" :object-name "page-b"})
+            c (qt/make :QLabel {:text "page c" :object-name "page-c"})
+            sw (tabs/install! win [[:live "Live" :live a] [:scene "Scene" :scene b] [:settings "Settings" :settings c]])
+            btn (:buttons sw)]
+        (qt/show! win)
+        (steps 100
+          (fn []
+            (check "starts on the first page" (= :live (tabs/current sw)))
+            (check "first button checked" (qt/get (btn :live) :checked))
+            (check "others unchecked" (not (or (qt/get (btn :scene) :checked) (qt/get (btn :settings) :checked))))
+            (check "every button has an icon" (every? tabs/icon? (vals btn)))
+            (check "single page hides the bar" (not (qt/get (:bar one) :visible)))
+            (check "several pages show the bar" (qt/get (:bar sw) :visible))
+            (let [widths (map #(:width (qt/get % :size) ) (vals btn))]
+              (check "equal-width buttons" (apply = widths)))
+            (cpp/cvlab_tabs_test.save win "target/tabs.png")
+            (t/click! (btn :scene)))
+          (fn []
+            (check "click switches page" (= :scene (tabs/current sw)))
+            (check "clicked button is checked, previous is not"
+                   (and (qt/get (btn :scene) :checked) (not (qt/get (btn :live) :checked))))
+            (tabs/select! sw :settings))
+          (fn []
+            (check "select! switches page" (= :settings (tabs/current sw)))
+            (check "select! moves the check" (and (qt/get (btn :settings) :checked) (not (qt/get (btn :scene) :checked))))
+            (check "unknown key throws"
+                   (try (tabs/select! sw :nope) false
+                        (catch cpp/jank.runtime.object_ref _ true))))))))
+  (if (empty? @failures)
+    (println "tabs switch pages, check exclusively and draw icons")
+    (do (println "tabs test FAILED:" (pr-str @failures))
+        (throw (ex-info "tabs test failed" {:failures @failures})))))

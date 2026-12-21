@@ -1,0 +1,135 @@
+(ns cvlab.qt.tabs
+  "A page switcher: a centred row of equal-width, checkable, icon-and-text
+   buttons above a QStackedWidget. The same look as jank-time-tracker's
+   `add-pages!`. Icons are drawn with QPainter from the command lists in
+   `shapes` (no image files, no font fallback), in the button's text colour,
+   and redrawn when the palette or screen scale changes.
+
+     (def t (tabs/install! win [[:live \"Live\" :live live-page]
+                                [:scene \"Scene\" :scene scene-page]]))
+     (tabs/select! t :scene)
+
+   The bar is hidden while there is only one page."
+  (:require [cljn-qt.core :as qt]
+            [cljn-qt.native :as native]
+            [cljn-qt.ui :as ui])
+  (:include "cljn_qt/typed.hpp" "QIcon" "QPixmap" "QPainter" "QPen" "QBrush" "QColor" "QRectF" "QPointF"
+            "QPalette" "QPushButton"))
+
+;; Drawing commands on a 16x16 grid, scaled to the button's icon size:
+;; [:stroke width round-caps?] [:fill] [:line x1 y1 x2 y2] [:circle cx cy r]
+;; [:bar x y w h].
+(def shapes
+  {:live [[:stroke 1.5 true] [:circle 8 8 6.25] [:fill] [:circle 8 8 2.4]]
+   ;; A road polygon with a gate line across it.
+   :scene [[:stroke 1.5 true] [:line 2 13 5.5 3] [:line 5.5 3 10.5 3] [:line 10.5 3 14 13]
+           [:line 14 13 2 13] [:line 3.8 8 12.2 8]]
+   ;; A crosshair on a frame.
+   :label [[:stroke 1.4 true] [:line 2 2 14 2] [:line 14 2 14 14] [:line 14 14 2 14] [:line 2 14 2 2]
+           [:line 8 4.5 8 11.5] [:line 4.5 8 11.5 8]]
+   :settings (let [d 0.7071]
+               (into [[:stroke 2.4 false] [:circle 8 8 4.1] [:stroke 2.6 false]]
+                     (for [[dx dy] [[1 0] [d d] [0 1] [(- d) d] [-1 0] [(- d) (- d)] [0 -1] [d (- d)]]]
+                       [:line (+ 8 (* 4.4 dx)) (+ 8 (* 4.4 dy)) (+ 8 (* 7.0 dx)) (+ 8 (* 7.0 dy))])))})
+
+(defmacro ^:private draw!
+  "Run drawing `commands` with the QPainter* `painter` on a 16x16 grid scaled
+   to `side` pixels in the QColor `color`. A macro: a function parameter has
+   no C++ type to call members on."
+  [painter commands side color]
+  `(let [p# ~painter
+         side# ~side
+         base# ~color]
+     (cpp/.setRenderHint p# cpp/QPainter.Antialiasing)
+     (let [scale# (cpp// (cpp/double side#) (cpp/double 16.0))]
+       (cpp/.scale p# scale# scale#))
+     (doseq [[op# a# b# c# e#] ~commands]
+       (cond
+         (= op# :stroke) (let [pen# (cpp/QPen base#)]
+                           (cpp/.setWidthF pen# (cpp/double a#))
+                           (cpp/.setCapStyle pen# (if b# cpp/Qt.RoundCap cpp/Qt.FlatCap))
+                           (cpp/.setJoinStyle pen# cpp/Qt.RoundJoin)
+                           (cpp/.setPen p# pen#)
+                           (cpp/.setBrush p# (cpp/QBrush cpp/Qt.NoBrush))
+                           nil)
+         (= op# :fill) (do (cpp/.setPen p# (cpp/QPen cpp/Qt.NoPen))
+                           (cpp/.setBrush p# (cpp/QBrush base#))
+                           nil)
+         (= op# :line) (do (cpp/.drawLine p# (cpp/QPointF (cpp/double a#) (cpp/double b#))
+                                          (cpp/QPointF (cpp/double c#) (cpp/double e#)))
+                           nil)
+         (= op# :circle) (let [r# (cpp/double c#) diameter# (cpp/* 2.0 r#)]
+                           (cpp/.drawEllipse p# (cpp/QRectF (cpp/- (cpp/double a#) r#) (cpp/- (cpp/double b#) r#)
+                                                            diameter# diameter#))
+                           nil)
+         (= op# :bar) (do (cpp/.drawRoundedRect p# (cpp/QRectF (cpp/double a#) (cpp/double b#)
+                                                               (cpp/double c#) (cpp/double e#)) 0.5 0.5)
+                          nil)))))
+
+(defn- paint-icon! [id kind]
+  (let [commands (or (shapes kind) (throw (ex-info "cvlab.qt.tabs: unknown icon" {:kind kind})))]
+    (native/with [b QPushButton id]
+      (let [side (cpp/.width (cpp/.iconSize b))
+            ratio (cpp/.devicePixelRatioF b)
+            px (cpp/cast cpp/int (cpp/std.ceil (cpp/* (cpp/cast cpp/double side) ratio)))
+            pm (cpp/QPixmap px px)
+            color (cpp/.color (cpp/.palette b) cpp/QPalette.ButtonText)]
+        (cpp/.setDevicePixelRatio pm ratio)
+        (cpp/.fill pm (cpp/QColor cpp/Qt.transparent))
+        (let [painter (cpp/QPainter (cpp/& pm))]
+          (draw! (cpp/& painter) commands side color)
+          (cpp/.end (cpp/& painter)))
+        (cpp/.setIcon b (cpp/QIcon pm))
+        (not (cpp/.isNull (cpp/.icon b)))))))
+
+(defn icon?
+  "Whether push button `id` has an icon (for tests)."
+  [id]
+  (native/with [b QPushButton id] (not (cpp/.isNull (cpp/.icon b)))))
+
+(defn- install-icon! [id kind]
+  (paint-icon! id kind)
+  (doseq [event [:palette-change :device-pixel-ratio-change]]
+    (qt/on-event! id event (fn [_] (qt/later! (fn [] (when (qt/alive? id) (paint-icon! id kind)))) nil))))
+
+(defn install!
+  "Put a switcher in `parent` (a widget with a vbox layout): the bar, then a
+   stacked widget filling the rest. pages is a seq of [key text icon root]:
+   `root` is an existing widget, made without a parent. Returns
+   {:pages id :bar id :buttons {key id} :keys [key ...]}."
+  [parent pages]
+  (let [stack (qt/make :QStackedWidget {:object-name "pages"})
+        button (fn [index [k text _ _]]
+                 [:QPushButton {:id k :object-name (str "tab-" (name k)) :text text :auto-exclusive true
+                                :checkable true :checked (zero? index)
+                                :on {:clicked (fn [] (qt/set! stack :current-index index))}}])
+        {bar :root ids :ids}
+        (ui/build (into [:QWidget {:object-name "tab-bar" :layout [:hbox {:margins 0 :spacing 0}]}
+                         [:QWidget {:stretch 1}]]
+                        (concat (map-indexed button pages) [[:QWidget {:stretch 1}]]))
+                  parent)]
+    (doseq [[k _ icon _] pages] (install-icon! (ids k) icon))
+    ;; Equal segments: Qt pads short labels to a minimum width, so shorter
+    ;; labels otherwise look wider than their text.
+    (let [width (reduce max (map #(:width (qt/get % :size-hint)) (vals ids)))]
+      (doseq [b (vals ids)] (qt/set! b :minimum-width width)))
+    (qt/add! parent stack {:stretch 1})
+    (doseq [[_ _ _ root] pages] (qt/add! stack root))
+    (qt/on! stack :current-changed
+            (fn [index]
+              (doseq [[i [k]] (map-indexed vector pages)]
+                (let [b (ids k)] (when (qt/alive? b) (qt/set! b :checked (= i index)))))))
+    (when (< (count pages) 2) (qt/set! bar :visible false))
+    {:pages stack :bar bar :buttons ids :keys (mapv first pages)}))
+
+(defn select!
+  "Show the page with key k."
+  [{:keys [pages keys]} k]
+  (let [i (first (keep-indexed (fn [i x] (when (= x k) i)) keys))]
+    (when-not i (throw (ex-info "cvlab.qt.tabs: no such page" {:key k :keys keys})))
+    (qt/set! pages :current-index i)))
+
+(defn current
+  "The key of the page showing."
+  [{:keys [pages keys]}]
+  (nth keys (qt/get pages :current-index)))
