@@ -267,14 +267,14 @@ namespace cvlab
 #endif
   }
 
-  long long open_file(std::string const &p)
+  long long open_file(std::string const &p, long loop)
   {
     cv::VideoCapture c{ p };
     if(!c.isOpened())
     {
       throw std::runtime_error{ "cvlab: can't open video " + p };
     }
-    return add(std::make_shared<capture_source>(std::move(c), true));
+    return add(std::make_shared<capture_source>(std::move(c), loop != 0));
   }
 
   namespace

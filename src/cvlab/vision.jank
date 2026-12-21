@@ -35,7 +35,7 @@
   "Open a source and return its id. spec is one of
      {:kind :pattern :width 640 :height 480}   animated synthetic frames
      {:kind :camera :index 0}                  V4L2 camera
-     {:kind :file :path \"clip.avi\"}           video file, loops
+     {:kind :file :path \"clip.avi\"}           video file, loops (:loop? false: ends)
      {:kind :youtube :url \"https://...\"}      YouTube video/livestream via
                                                the system yt-dlp (or $CVLAB_YT_DLP)
    Throws ex-info if the source can't be opened."
@@ -44,7 +44,7 @@
              :pattern (cpp/cvlab.open_pattern (cpp/cast cpp/int (numeric! :width (or width 640)))
                                               (cpp/cast cpp/int (numeric! :height (or height 480))))
              :camera (cpp/cvlab.open_camera (cpp/cast cpp/int (numeric! :index (or index 0))))
-             :file (cpp/cvlab.open_file (str path))
+             :file (cpp/cvlab.open_file (str path) (cpp/cast cpp/long (if (false? (:loop? spec)) 0 1)))
              :youtube (cpp/cvlab.open_url (str url))
              (throw (ex-info (str "cvlab: unknown source kind " (pr-str kind)) {:spec spec})))
           {:spec spec}))

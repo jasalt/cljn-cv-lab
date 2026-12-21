@@ -19,7 +19,7 @@ namespace cvlab
   // Camera display names in index order; empty where cameras can't be
   // enumerated (Linux for now), so callers fall back to "Camera 0".
   std::vector<std::string> camera_names();
-  long long open_file(std::string const &path); // loops at end of file
+  long long open_file(std::string const &path, long loop); // loop != 0: restart at end of file
   // YouTube (or any yt-dlp supported) page URL. Runs the system yt-dlp, or
   // $CVLAB_YT_DLP, to resolve the media URL, then opens it with FFmpeg.
   long long open_url(std::string const &url);
