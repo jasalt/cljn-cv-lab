@@ -1,23 +1,75 @@
 (ns cvlab.qt.traffic-test
-  (:require [cljn-qt.core :as qt] [cvlab.qt.traffic :as app] [cvlab.vision :as cv]))
+  (:require [cljn-qt.core :as qt] [cljn-qt.test :as t]
+            [cvlab.qt.traffic :as app] [cvlab.labels :as labels] [cvlab.vision :as cv]))
+
+(defonce failures (atom []))
+(defn- check [label ok] (when-not ok (swap! failures conj label)) ok)
+
+(defn- steps
+  "Run each fn after ms; a throwing step is recorded and the rest still run."
+  [ms & fs]
+  (if (empty? fs)
+    (qt/stop!)
+    (qt/later! ms (fn []
+                    (try ((first fs))
+                         (catch :default e
+                           (swap! failures conj (str "step threw: " (or (ex-message e) "error")))))
+                    (apply steps ms (rest fs))))))
+
+(defn- find-widget [name] (qt/find (:win @app/switcher) name))
 
 (defn -main [& _]
   (let [contexts (atom {}) ok (atom false) base (cv/live-count) ticks (atom 0)
+        recording (str "target/traffic-test-recording.avi")
+        labels-file (labels/path-for recording)
         ;; Identity calibration and a fixed offset turn fusion on for the demo.
-        config (assoc app/demo :offset-ms 0 :pairs [[0 0 0 0] [0 100 0 100] [100 0 100 0] [100 100 100 100]])]
+        config (-> app/demo
+                   (assoc :offset-ms 0 :pairs [[0 0 0 0] [0 100 0 100] [100 0 100 0] [100 100 100 100]])
+                   (assoc-in [:fnn :recording] recording))]
+    (when (cv/file-exists? labels-file) (cv/rename-file! labels-file (str labels-file ".old")))
+    (cv/write-test-video! recording {:width 160 :height 120 :frames 20 :fps 10})
     (try
       (qt/run!
         (fn []
           (app/ui config contexts)
           ;; GUI liveness: a 20 ms timer keeps firing while both feeds and fusion run.
           (letfn [(probe [] (swap! ticks inc) (qt/later! 20 probe))] (probe))
-          (qt/later! 1500
+          (steps 700
             (fn []
               (reset! ok (and (= 2 (cv/open-count))
                               (:text @(:result @app/fusion))
-                              (every? #(and (pos? (:frames @(:state %))) (seq (:frames @(:history %)))) (vals @contexts))))
-              (qt/stop!)))))
+                              (every? (fn [c] (and (pos? (:frames @(:state c))) (seq (:frames @(:history c))))) (vals @contexts))))
+              (check "label button enabled with :recording" (qt/get (find-widget "label-fnn") :enabled))
+              (check "label button disabled without :recording" (not (qt/get (find-widget "label-ann") :enabled)))
+              (t/click! (find-widget "label-fnn")))
+            (fn []
+              (let [w (get @app/labelers :fnn)]
+                (check "label window opened" (some? w))
+                (check "it is a separate top-level window" (and w (nil? (:parent (qt/info (:window w))))))
+                (check "feeds keep running with it open" (= 3 (cv/open-count)))
+                (t/click! (get-in w [:ids :mark]))))
+            (fn []
+              (check "mark in the label window updates the live window's status line"
+                     (boolean (re-find #"fnn 1 crossings, 0 crowd boxes" (qt/get (find-widget "label-status") :text))))
+              (let [again (get @app/labelers :fnn)]
+                (t/click! (find-widget "label-fnn"))
+                (check "second click reuses the window" (identical? again (get @app/labelers :fnn))))
+              (check "feeds plus one recording only" (= 3 (cv/open-count)))
+              ((:close! (get @app/labelers :fnn))))
+            (fn []
+              (check "label window closed" (empty? @app/labelers))
+              (check "status line cleared" (= "" (qt/get (find-widget "label-status") :text)))
+              (check "recording source released" (= 2 (cv/open-count)))
+              (t/click! (find-widget "label-fnn")))
+            (fn []
+              (check "reopened with its saved labels"
+                     (= 1 (count (:events @(:labels (get @app/labelers :fnn))))))
+              (qt/invoke! (:win @app/switcher) :close))
+            (fn []
+              (check "closing the main window closes the label window" (empty? @app/labelers))))))
       (finally (app/shutdown! contexts)))
-    (when-not (and @ok (zero? (cv/open-count)) (= base (cv/live-count)) (> @ticks 30) (nil? @app/fusion))
-      (throw (ex-info "traffic window failed" {:ok @ok :ticks @ticks})))
+    (when (cv/file-exists? labels-file) (cv/rename-file! labels-file (str labels-file ".done")))
+    (when-not (and @ok (empty? @failures) (zero? (cv/open-count)) (= base (cv/live-count)) (> @ticks 30) (nil? @app/fusion))
+      (throw (ex-info "traffic window failed" {:ok @ok :ticks @ticks :failures @failures
+                                               :open (cv/open-count)})))
     (println "traffic window passed")))

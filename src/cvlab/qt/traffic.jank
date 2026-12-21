@@ -1,8 +1,8 @@
 (ns cvlab.qt.traffic
-  (:require [cljn-qt.core :as qt] [cvlab.qt.canvas :as canvas]
+  (:require [clojure.string :as str] [cljn-qt.core :as qt] [cvlab.qt.canvas :as canvas]
             [cvlab.engine :as engine] [cvlab.traffic :as traffic] [cvlab.fusion :as fusion]
             [cvlab.vision :as cv] [cvlab.scene :as scene] [cvlab.view-model :as vm]
-            [cvlab.qt.tabs :as tabs]))
+            [cvlab.qt.tabs :as tabs] [cvlab.qt.label :as label] [cvlab.labels :as labels]))
 
 (def demo {:fnn {:source engine/default-source} :ann {:source engine/default-source}})
 
@@ -20,7 +20,7 @@
                            (for [o (:objects obs) :when (> (count (:trail o)) 1)]
                              (line "#00e5ff" (:trail o)))))))))
 
-(defn- pane! [parent camera config]
+(defn- pane! [parent camera config on-label]
   (let [column (qt/make :QWidget {:layout :vbox :stretch 1} parent)
         history (atom {})
         ctx (engine/make {:timestamps? true :retry (:retry config {})
@@ -31,6 +31,9 @@
                           {:object-name title :minimum-size {:width 320 :height 240} :stretch 1} column)
         label (qt/make :QLabel {:word-wrap true} column)
         retry (qt/make :QPushButton {:text "Reconnect"} column)
+        label-button (qt/make :QPushButton {:text "Label recording..." :object-name (str "label-" title)
+                                            :enabled (boolean (:recording config))
+                                            :tool-tip "Set :recording to a video path in this camera's config"} column)
         start (fn []
                 (when (zero? (:active @(:state ctx)))
                   (engine/start! ctx (:source config))))]
@@ -59,10 +62,22 @@
                                                  (cond suspended? (str "  Counting paused: view " (name (:reason view))
                                                                        (when-let [d (:drift-px view)] (format " {:.0f} px" (double d))))
                                                        (not (:calibrated? (:observation result))) "  Uncalibrated"))))))))))
+    (qt/on! label-button :clicked (fn [] (on-label camera)))
     (start)
     (assoc ctx :history history)))
 
 (defonce fusion (atom nil))
+
+;; Open label windows, camera -> (label/open! ...) result.
+(defonce labelers (atom {}))
+
+(defn- label-text []
+  (if (empty? @labelers)
+    ""
+    (str "Labels: "
+         (str/join "; " (for [[camera w] (sort-by key @labelers)
+                              :let [{:keys [events crowd people]} (labels/summary @(:labels w))]]
+                          (str (name camera) " " events " crossings, " crowd " crowd boxes (" people " people)"))))))
 
 ;; The page switcher of the open window (for tests and the REPL).
 (defonce switcher (atom nil))
@@ -74,9 +89,25 @@
         live (qt/make :QWidget {:layout :vbox :object-name "live-page"})
         row (qt/make :QWidget {:layout :hbox :stretch 1} live)
         status (qt/make :QLabel {:text "Local counts only"} live)
+        label-status (qt/make :QLabel {:object-name "label-status"} live)
+        refresh-labels! (fn [] (when (qt/alive? label-status) (qt/set! label-status :text (label-text))))
+        open-label! (fn [camera]
+                      (when-let [path (:recording (camera config))]
+                        (if-let [w (get @labelers camera)]
+                          (qt/show! (:window w))
+                          (try
+                            (let [w (label/open! path {:on-close (fn [] (swap! labelers dissoc camera) (refresh-labels!))})]
+                              (swap! labelers assoc camera w)
+                              ;; Edits in the label window update this window's line.
+                              (add-watch (:labels w) ::status (fn [_ _ _ _] (qt/later! 0 refresh-labels!)))
+                              (refresh-labels!))
+                            (catch :default e
+                              (qt/set! label-status :text (str "Can't open " path ": " (or (ex-message e) "error"))))))))
         pages (tabs/install! win [[:live "Live" :live live]])]
-    (reset! switcher pages)
-    (doseq [camera [:fnn :ann]] (swap! contexts assoc camera (pane! row camera (camera config))))
+    (reset! switcher (assoc pages :win win))
+    ;; Label windows go with the main window.
+    (qt/on-event! win :close (fn [_] (doseq [w (vals @labelers)] ((:close! w))) nil))
+    (doseq [camera [:fnn :ann]] (swap! contexts assoc camera (pane! row camera (camera config) open-label!)))
     (when matrix
       (reset! fusion
         (fusion/start! config matrix {:fnn (:history (:fnn @contexts)) :ann (:history (:ann @contexts))}
@@ -88,6 +119,8 @@
 (defn shutdown! [contexts]
   (some-> @fusion fusion/stop!)
   (reset! fusion nil)
+  (doseq [w (vals @labelers)] ((:close! w)))
+  (reset! labelers {})
   (reset! switcher nil)
   (doseq [ctx (vals @contexts)] (engine/cancel! ctx))
   (doseq [ctx (vals @contexts)] (engine/shutdown! ctx)))
