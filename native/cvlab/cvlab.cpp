@@ -515,7 +515,9 @@ namespace cvlab
     }
   }
 
-  std::vector<double> homography(std::vector<double> const &pairs)
+  // ransac: robust fit that ignores outliers (4 px); otherwise least squares
+  // over all pairs, so a bad pair shows up in the errors instead of vanishing.
+  std::vector<double> homography(std::vector<double> const &pairs, long ransac)
   {
     if(pairs.size() < 16 || pairs.size() % 4) throw std::runtime_error("need four or more point pairs");
     std::vector<cv::Point2d> a, b;
@@ -524,7 +526,7 @@ namespace cvlab
       a.emplace_back(pairs[i], pairs[i+1]);
       b.emplace_back(pairs[i+2], pairs[i+3]);
     }
-    auto h = cv::findHomography(a, b, cv::RANSAC, 4);
+    auto h = ransac ? cv::findHomography(a, b, cv::RANSAC, 4) : cv::findHomography(a, b, 0);
     if(h.empty() || !cv::checkRange(h) || std::abs(cv::determinant(h)) < 1e-12)
       throw std::runtime_error("invalid landmark geometry");
     return {h.begin<double>(), h.end<double>()};

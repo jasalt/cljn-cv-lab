@@ -94,8 +94,15 @@
           {:op :seek :source id :frame n})
   nil)
 
-(defn homography [pairs]
-  (native #(cpp/cvlab.homography (mapv double (apply concat pairs))) {:op :homography}))
+(defn homography
+  "ANN -> FNN 3x3 matrix (row-major) from [ax ay fx fy] pairs. Default is
+   RANSAC (4 px), which drops pairs that disagree; with :least-squares every
+   pair counts, which is what a held-out error check needs. With four to six
+   pairs RANSAC may keep any four that fit exactly."
+  ([pairs] (homography pairs :ransac))
+  ([pairs method]
+   (let [ransac (case method :ransac 1 :least-squares 0)]
+     (native #(cpp/cvlab.homography (mapv double (apply concat pairs)) (cpp/cast cpp/long ransac)) {:op :homography}))))
 
 (defn reference-drift [frame path]
   (native #(cpp/cvlab.reference_drift frame (str path)) {:op :reference-drift}))

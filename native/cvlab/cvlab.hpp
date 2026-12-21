@@ -40,7 +40,7 @@ namespace cvlab
   double source_fps(long long id);
   long long next_frame(long long id);
   void seek_frame(long long id, long long n);
-  std::vector<double> homography(std::vector<double> const &pairs);
+  std::vector<double> homography(std::vector<double> const &pairs, long ransac);
   double reference_drift(cv::Mat const &frame, std::string const &path);
   // Ops never modify their input; each returns a new Mat.
   cv::Mat mat_gray(cv::Mat const &m);
