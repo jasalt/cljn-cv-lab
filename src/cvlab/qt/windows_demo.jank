@@ -1,4 +1,4 @@
-(ns cvlab.qt.tabs-demo
+(ns cvlab.qt.windows-demo
   "Hand-run demo, no cameras. The main window has Scene and Settings tabs.
    The Label session is a separate top-level window ('Open label window'),
    not a tab. Both windows show the same image and share one point list:
