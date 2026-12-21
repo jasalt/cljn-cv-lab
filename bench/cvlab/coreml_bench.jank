@@ -3,8 +3,11 @@
    recording: each model alone, then one worker per engine at the same time.
 
    bb run coreml-bench target/recordings/<x>/fnn.ts [frames] [model ...]
-   models default to YOLOv4-tiny, then yolo11s-960-fp16.mlpackage@gpu and @ne."
-  (:require [cvlab.vision :as cv]))
+   models default to YOLOv4-tiny, then yolo11s-960-fp16.mlpackage@gpu and @ne.
+   Frame i is media frame 30*i. With a dump=<dir> argument, each model's
+   detections per frame go to <dir>/<model>.edn for overlays."
+  (:require [clojure.string]
+            [cvlab.vision :as cv]))
 
 (defn- now-ms [] (* 1000.0 (cv/now-seconds)))
 
@@ -21,13 +24,20 @@
 (defn- detect [m model]
   (cv/detect-objects m (cond-> {:input-width 640 :min-confidence 0.25} model (assoc :model model))))
 
-(defn- alone [xs model]
+(defn- alone [xs model dump]
+  ;; "" also means YOLOv4-tiny, so tiny can be listed among other models.
   (detect (first xs) model)
-  (let [runs (doall (for [m xs] (let [t (now-ms) o (detect m model)] [(- (now-ms) t) (count o)])))
-        ms (map first runs)]
+  (let [runs (doall (for [m xs] (let [t (now-ms) o (detect m model)] [(- (now-ms) t) o])))
+        ms (map first runs)
+        objs (map second runs)
+        n (double (count xs))]
     (println (format "alone  {:<36} p50 {:>6.1f} ms  p95 {:>6.1f} ms  {:>5.1f} fps  objects/frame {:>5.2f}"
-                     (str (or model "yolov4-tiny (OpenCV DNN)")) (pct ms 0.5) (pct ms 0.95)
-                     (/ 1000.0 (pct ms 0.5)) (/ (reduce + (map second runs)) (double (count xs)))))))
+                     (if (seq model) model "yolov4-tiny (OpenCV DNN)") (pct ms 0.5) (pct ms 0.95)
+                     (/ 1000.0 (pct ms 0.5)) (/ (reduce + (map count objs)) n)))
+    (println "       per frame" (clojure.string/join " " (for [[k v] (sort (frequencies (map :class (apply concat objs))))]
+                                                          (format "{} {:.1f}" (name k) (/ v n)))))
+    (when dump
+      (spit (str dump "/" (if (seq model) model "yolov4-tiny") ".edn") (pr-str (vec objs))))))
 
 (defn- together [xs models seconds]
   (let [stop (+ (now-ms) (* 1000 seconds))
@@ -39,13 +49,15 @@
         rs (mapv deref (mapv run models))]
     (doseq [[model ms] (map vector models rs)]
       (println (format "both   {:<36} {:>5.1f} fps  p50 {:>6.1f} ms  p95 {:>6.1f} ms"
-                       model (/ (count ms) (double seconds)) (pct ms 0.5) (pct ms 0.95))))))
+                       (if (seq model) model "yolov4-tiny") (/ (count ms) (double seconds)) (pct ms 0.5) (pct ms 0.95))))))
 
-(defn -main [& [path n & models]]
+(defn -main [& [path n & args]]
   (let [n (or (some-> n parse-long) 30)
         xs (frames path n)
+        dump (some #(when (clojure.string/starts-with? % "dump=") (subs % 5)) args)
+        models (remove #(clojure.string/starts-with? % "dump=") args)
         models (or (seq models) [nil "yolo11s-960-fp16.mlpackage@gpu" "yolo11s-960-fp16.mlpackage@ne"])]
     (try
-      (doseq [m models] (alone xs m))
+      (doseq [m models] (alone xs m dump))
       (when (> (count (remove nil? models)) 1) (together xs (vec (remove nil? models)) 10))
       (finally (doseq [m xs] (cv/release! m))))))
