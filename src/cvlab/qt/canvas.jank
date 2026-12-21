@@ -52,16 +52,52 @@
                                    (cpp/cast cpp/double (second c)) d)
       nil)))
 
+;; The first :image of a list is what mouse points are mapped through.
+(defn- first-image [cmds] (first (filter #(= :image (first %)) cmds)))
+
 ;; Called by the generated paintEvent while its QPainter is live. Validates the
 ;; whole list first, so a bad command paints nothing but the background.
 (defn- paint! [id w h]
   (cpp/jqt_paint.fill (:canvas-bg layout/colors))
-  (when-let [f (qt/state id :paint-handler)]
-    (draw! (scene/validate (f id w h)) w h))
+  ;; Cleared first: a paint that throws leaves no stale hit rect behind.
+  (qt/assoc-state! id :image-hit nil)
+  (if-let [f (qt/state id :paint-handler)]
+    (let [cmds (scene/validate (f id w h))
+          image (first-image cmds)]
+      ;; Remember where the image landed, for mouse events between paints.
+      (qt/assoc-state! id :image-hit
+                       (when image
+                         (let [{iw :width ih :height} (cv/size (second image))]
+                           {:rect (scene/image-rect image w h) :width iw :height ih})))
+      (draw! cmds w h)))
   nil)
 
+(defn- mouse! [kind id e]
+  (when-let [f (qt/state id :mouse-handler)]
+    (let [p [(:x e) (:y e)]
+          {:keys [rect width height]} (qt/state id :image-hit)]
+      (f {:kind kind :button (some-> (:button e) keyword) :modifiers (:modifiers e)
+          :widget p
+          ;; Image pixel under the pointer; nil over the letterbox bars or
+          ;; when no image has been drawn.
+          :point (when rect (scene/locate rect width height p))}))))
+
 (widget/defwidget CvlabCanvas :QWidget
-  {:paint-event #'paint!})
+  {:paint-event #'paint!
+   :mouse-press-event (fn [id e] (mouse! :press id e))
+   :mouse-release-event (fn [id e] (mouse! :release id e))
+   :mouse-move-event (fn [id e] (mouse! :move id e))})
+
+(defn on-mouse!
+  "Call (f {:kind :button :modifiers :widget :point}) for every press, release
+   and move on canvas c. :kind is :press, :release or :move; :widget is the
+   widget pixel [x y]; :point is the pixel of the drawn image under the pointer
+   (the first :image of the last paint, any fit), or nil over the letterbox
+   bars. Moves arrive only while a button is held, unless the canvas was made
+   with :mouse-tracking true. Runs on the GUI thread; pass nil to stop."
+  [c f]
+  (qt/assoc-state! c :mouse-handler f)
+  nil)
 
 (defn make
   "Create a canvas. Handler (f id width height) returns a vector of commands.

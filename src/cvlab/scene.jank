@@ -15,15 +15,21 @@
         dw (* iw s) dh (* ih s)]
     {:scale s :x (/ (- w dw) 2.0) :y (/ (- h dh) 2.0) :width dw :height dh}))
 
+(defn locate
+  "Widget pixel [wx wy] -> pixel of an iw x ih image drawn in rect
+   {:x :y :width :height} (as from `image-rect`), or nil outside the rect."
+  [{:keys [x y width height]} iw ih [wx wy]]
+  (when (and (pos? iw) (pos? ih) (pos? width) (pos? height)
+             (<= x wx (+ x width)) (<= y wy (+ y height)))
+    [(* iw (/ (- wx x) width)) (* ih (/ (- wy y) height))]))
+
 (defn unfit
   "The inverse of `fit` for a point: widget pixel [wx wy] -> image pixel [x y] of
    an iw x ih image in a w x h widget, or nil when the point is in the
    letterbox bars (outside the drawn image) or the image is empty."
-  [iw ih w h [wx wy]]
+  [iw ih w h p]
   (when (and (pos? iw) (pos? ih) (pos? w) (pos? h))
-    (let [{:keys [scale x y width height]} (fit iw ih w h)]
-      (when (and (<= x wx (+ x width)) (<= y wy (+ y height)))
-        [(/ (- wx x) scale) (/ (- wy y) scale)]))))
+    (locate (fit iw ih w h) iw ih p)))
 
 (defn background
   "The last background command's color, or the renderer's default."

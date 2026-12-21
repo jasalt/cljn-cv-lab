@@ -41,6 +41,7 @@ inline int count(long long id, QString const &c) {
                     (apply steps ms (rest fs))))))
 
 (defonce handler-result (atom []))
+(defonce mouse (atom []))
 (defn draw [_ _ _] @handler-result)
 
 (defn -main [& _]
@@ -74,7 +75,40 @@ inline int count(long long id, QString const &c) {
                  (check "text drew" (pos? (cpp/cvlab_canvas_test.count c "#ffff00")))
                  (check "default background when none given" (= "#202020" (cpp/cvlab_canvas_test.at c 5 5)))
                  (cpp/cvlab_canvas_test.save c "target/canvas-overlay.png")
-                 ;; Stretch fills the widget.
+                 ;; Mouse: 40x30 image fitted in 400x200 (scale 6.667, bars 66.7 px wide).
+                 (canvas/on-mouse! c (fn [e] (swap! mouse conj e)))
+                 (t/press! c 200 100 :left)
+                 (t/press! c 20 100 :left {:modifiers #{:shift}})
+                 (t/mouse! c :press 266 50 :right))
+            (fn [] (let [events @mouse
+                   presses (filterv (fn [e] (= :press (:kind e))) events)
+                   [centre bar right] presses
+                   near? (fn [[a b] [c d]] (and (< (abs (- a c)) 0.2) (< (abs (- b d)) 0.2)))]
+               (check "press reaches the handler" (= 3 (count presses)))
+               (check "press maps to image pixel" (near? [20.0 15.0] (:point centre)))
+               (check "press keeps widget pixel and button"
+                      (and (= [200.0 100.0] (:widget centre)) (= :left (:button centre))))
+               (check "letterbox press has no point" (and (nil? (:point bar)) (= [20.0 100.0] (:widget bar))))
+               (check "right button reported" (= :right (:button right)))
+               (check "release arrives" (= 2 (count (filterv (fn [e] (= :release (:kind e))) events))))
+               (check "hover moves are not delivered without tracking"
+                      (every? (fn [e] (not= :move (:kind e))) events))
+               (check "modifiers reach the handler" (contains? (:modifiers bar) :shift))
+               ;; No handler: events are ignored, not errors.
+               (canvas/on-mouse! c nil)
+               (reset! mouse [])
+               (t/press! c 200 100 :left)
+               (check "cleared handler is not called" (empty? @mouse))
+               ;; Stretch fills the widget.
+               (reset! handler-result [[:image red {:fit :stretch}]])
+               (canvas/update! c)))
+            (fn [] (canvas/on-mouse! c (fn [e] (swap! mouse conj e)))
+                 (t/press! c 0 0 :left)
+                 (t/press! c 399 199 :left)
+                 (let [[a b] (filterv (fn [e] (= :press (:kind e))) @mouse)]
+                   (check "stretch maps corners" (and (< (first (:point a)) 0.5) (< (second (:point a)) 0.5)
+                                                     (> (first (:point b)) 39.5) (> (second (:point b)) 29.5))))
+                 (canvas/on-mouse! c nil)
                  (reset! handler-result [[:image red {:fit :stretch}]])
                  (canvas/update! c))
             #(do (check "stretch fills" (and (= "#ff0000" (cpp/cvlab_canvas_test.at c 2 2))
@@ -89,6 +123,11 @@ inline int count(long long id, QString const &c) {
                    (reset! handler-result [[:image gone]]))
                  (canvas/update! c))
             #(do (check "released image paints only the background" (= "#202020" (cpp/cvlab_canvas_test.at c 200 100)))
+                 (reset! mouse [])
+                 (canvas/on-mouse! c (fn [e] (swap! mouse conj e)))
+                 (t/press! c 200 100 :left)
+                 (check "failed paint leaves no stale hit rect" (nil? (:point (first @mouse))))
+                 (canvas/on-mouse! c nil)
                  ;; Live redefinition of the handler var.
                  (intern 'cvlab.qt.canvas-test 'draw (fn [_ _ _] [[:background "#0000ff"]]))
                  (canvas/update! c))
