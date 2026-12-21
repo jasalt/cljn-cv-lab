@@ -1,0 +1,172 @@
+(ns cvlab.qt.pairs-tab
+  "The Pairs page: landmark pairs between the ANN and FNN pictures, the
+   held-out error they give, and the ANN delay.
+
+     ANN delay [20000 ms] [x] Estimate   [Refresh pictures] [Save]
+     +-- ANN ----------------+ +-- FNN ----------------+
+     |  1 .     2 .          | |    1 .  2 .           |
+     +-----------------------+ +-----------------------+
+     6 pairs. Held-out error median 3.1 px, max 9.8 px (pair 4), under the 35 px match gate.
+
+   Click a landmark in one picture, then the same landmark in the other.
+   Drag a point to move it; right-click deletes its pair. In the FNN picture
+   a thin line runs from each pair's FNN point to where the other pairs put
+   its ANN point (the held-out error).
+
+   (make! {:pairs [[ax ay fx fy] ...] :offset-ms ms-or-nil
+           :snapshot (fn [camera])       ; a Mat the page owns, or nil
+           :on-change (fn [{:keys [pairs offset-ms]}])  ; after every edit
+           :save! (fn [{:keys [pairs offset-ms]}])      ; returns the path; throws to refuse
+           :gate-px 35})
+   -> {:root :ids :state :refresh! :close! :canvases {:ann :fnn}}"
+  (:require [cljn-qt.core :as qt]
+            [cljn-qt.ui :as ui]
+            [cvlab.landmarks :as lm]
+            [cvlab.fusion :as fusion]
+            [cvlab.qt.canvas :as canvas]
+            [cvlab.scene :as scene]
+            [cvlab.vision :as cv]))
+
+(def grab-radius-px 10.0)
+(def default-offset-ms 20000)
+
+(def colors {:pair "#ffd54f" :worst "#ff5252" :selected "#ffffff" :pending "#4dd0e1" :error "#ff8a65"})
+
+(defn- square [[x y] r] [[(- x r) (- y r)] [(+ x r) (- y r)] [(+ x r) (+ y r)] [(- x r) (+ y r)] [(- x r) (- y r)]])
+
+(defn overlay
+  "Drawing commands for side's points over an image of iw x ih in a w x h
+   widget: a square and number per pair, the pending half, and on the FNN
+   side the held-out error lines."
+  [{:keys [pairs pending selected]} side iw ih w h {:keys [errors worst over?]}]
+  (let [{:keys [scale x y]} (scene/fit iw ih w h)
+        to-widget (fn [[u v]] [(+ x (* scale u)) (+ y (* scale v))])
+        point-of (fn [[ax ay fx fy]] (if (= side :ann) [ax ay] [fx fy]))]
+    (vec (concat
+           (when (= side :fnn)
+             (let [n (count pairs)]
+               (for [i (range n)
+                     :let [others (into (subvec pairs 0 i) (subvec pairs (inc i)))
+                           h (when (seq errors) (lm/matrix others))
+                           [ax ay fx fy] (nth pairs i)
+                           p (when h (fusion/project h [ax ay]))]
+                     :when p]
+                 [:polyline (:error colors) 1 [(to-widget [fx fy]) (to-widget p)]])))
+           (mapcat (fn [i pair]
+                     (let [p (to-widget (point-of pair))
+                           on? (and selected (= i (:index selected)))
+                           color (cond on? (:selected colors)
+                                       (and over? (= i worst)) (:worst colors)
+                                       :else (:pair colors))]
+                       [[:polyline color (if on? 3 2) (square p 5)]
+                        [:text color 14 [(+ (first p) 8) (- (second p) 6)] (str (inc i))]]))
+                   (range) pairs)
+           (when (and pending (= side (:side pending)))
+             (let [p (to-widget (:point pending))]
+               [[:polyline (:pending colors) 2 (square p 5)]
+                [:polyline (:pending colors) 1 [[(- (first p) 9) (second p)] [(+ (first p) 9) (second p)]]]
+                [:polyline (:pending colors) 1 [[(first p) (- (second p) 9)] [(first p) (+ (second p) 9)]]]]))))))
+
+(defn make!
+  [{:keys [pairs offset-ms snapshot on-change save! gate-px] :or {gate-px fusion/match-gate-px}}]
+  (let [state (atom {:tool (lm/start (vec pairs)) :offset-ms offset-ms :snaps {}})
+        closed? (atom false)
+        tree [:QWidget {:object-name "pairs-page" :layout [:vbox {:margins 6}]}
+              [:QWidget {:layout [:hbox {:margins 0}]}
+               [:QLabel {:text "ANN delay:"}]
+               [:QSpinBox {:id :offset :object-name "offset-ms" :minimum 0 :maximum 120000 :single-step 100
+                           :suffix " ms" :value (or offset-ms default-offset-ms) :enabled (some? offset-ms)}]
+               [:QCheckBox {:id :auto :object-name "offset-auto" :text "Estimate from traffic" :checked (nil? offset-ms)}]
+               [:QWidget {:stretch 1}]
+               [:QPushButton {:id :refresh :object-name "refresh-pictures" :text "Refresh pictures"}]
+               [:QPushButton {:id :save :object-name "save-pairs" :text "Save" :enabled (some? save!)}]]
+              [:QWidget {:layout [:hbox {:margins 0}] :stretch 1}
+               [:QWidget {:id :ann-host :layout [:vbox {:margins 0}] :stretch 1}
+                [:QLabel {:text "ANN"}]]
+               [:QWidget {:id :fnn-host :layout [:vbox {:margins 0}] :stretch 1}
+                [:QLabel {:text "FNN"}]]]
+              [:QLabel {:id :status :object-name "pairs-status" :word-wrap true}]]
+        {root :root ids :ids} (ui/build tree)
+        alive? (fn [] (and (not @closed?) (qt/alive? root)))
+        canvases (atom {})
+        repaint! (fn [] (when (alive?) (doseq [c (vals @canvases)] (canvas/update! c))))
+        settings (fn [] {:pairs (:pairs (:tool @state)) :offset-ms (:offset-ms @state)})
+        summary (fn [] (lm/summary (:pairs (:tool @state)) gate-px))
+        show-status! (fn [text] (when (alive?) (qt/set! (:status ids) :text text)))
+        status-text (fn []
+                      (let [{:keys [pending]} (:tool @state)
+                            snaps (:snaps @state)]
+                        (cond
+                          (not (and (:ann snaps) (:fnn snaps))) "No pictures yet. Wait for both cameras, then press Refresh pictures."
+                          pending (str "Now click the same landmark in the " (if (= :ann (:side pending)) "FNN" "ANN") " picture (right-click it to cancel).")
+                          :else (str (:text (summary)) "  Click a landmark in either picture to start a pair."))))
+        sync! (fn [] (show-status! (status-text)) (repaint!))
+        set-tool! (fn [new-tool]
+                    (let [changed? (not= (:pairs new-tool) (:pairs (:tool @state)))]
+                      (swap! state assoc :tool new-tool)
+                      (when (and changed? on-change) (on-change (settings)))
+                      (sync!)))
+        set-offset! (fn [ms]
+                      (when (not= ms (:offset-ms @state))
+                        (swap! state assoc :offset-ms ms)
+                        (when on-change (on-change (settings)))))
+        refresh! (fn [& [force?]]
+                   (when (alive?)
+                     (doseq [camera [:ann :fnn]]
+                       (when (or force? (nil? (get-in @state [:snaps camera])))
+                         (when-let [m (snapshot camera)]
+                           (when-let [old (get-in @state [:snaps camera])] (cv/release! old))
+                           (swap! state assoc-in [:snaps camera] m))))
+                     (sync!)))
+        paint-for (fn [side]
+                    (fn [_ w h]
+                      (if-let [snap (get-in @state [:snaps side])]
+                        (let [{iw :width ih :height} (cv/size snap)
+                              s (summary)]
+                          (into [[:background "#101010"] [:image snap]]
+                                (overlay (:tool @state) side iw ih w h
+                                         {:errors (:errors s) :worst (:worst s)
+                                          :over? (and (:max s) (>= (:max s) gate-px))})))
+                        [[:background "#101010"] [:text "#9e9e9e" 16 [16 32] "No picture yet"]])))
+        radius-for (fn [side]
+                     (let [{:keys [width height]} (cv/size (get-in @state [:snaps side]))
+                           size (qt/get (get @canvases side) :size)
+                           {:keys [scale]} (scene/fit width height (:width size) (:height size))]
+                       (if (pos? scale) (/ grab-radius-px scale) grab-radius-px)))
+        close! (fn []
+                 (when-not @closed?
+                   (reset! closed? true)
+                   (doseq [m (vals (:snaps @state))] (cv/release! m))
+                   (swap! state assoc :snaps {})))]
+    (doseq [side [:ann :fnn]]
+      (let [c (canvas/make (paint-for side)
+                           {:object-name (str (name side) "-pairs-canvas") :minimum-size {:width 320 :height 200} :stretch 1}
+                           (get ids (if (= side :ann) :ann-host :fnn-host)))]
+        (swap! canvases assoc side c)
+        (canvas/on-mouse! c
+          (fn [{:keys [kind button point]}]
+            (when (get-in @state [:snaps side])
+              (let [t (:tool @state)]
+                (case kind
+                  :press (set-tool! (lm/press t side button point (radius-for side)))
+                  :move (when (and (:drag? t) (= side (:side (:selected t)))) (set-tool! (lm/move t point)))
+                  :release (when (:drag? t)
+                             (set-tool! (lm/release (if (= side (:side (:selected t))) (lm/move t point) t))))
+                  nil)))))))
+    (qt/on! (:offset ids) :value-changed
+            (fn [v] (when (and (alive?) (not (qt/get (:auto ids) :checked))) (set-offset! (long v)))))
+    (qt/on! (:auto ids) :toggled
+            (fn [on?]
+              (when (alive?)
+                (qt/set! (:offset ids) :enabled (not on?))
+                (set-offset! (if on? nil (long (qt/get (:offset ids) :value)))))))
+    (qt/on! (:refresh ids) :clicked (fn [] (refresh! true)))
+    (qt/on! (:save ids) :clicked
+            (fn []
+              (try
+                (let [path (save! (settings))]
+                  (show-status! (str "Saved to " path ". " (:text (summary)))))
+                (catch cpp/jank.runtime.object_ref e
+                  (show-status! (str "NOT SAVED: " (or (ex-message e) "could not write the scene file")))))))
+    (sync!)
+    {:root root :ids ids :state state :refresh! refresh! :close! close! :canvases @canvases}))

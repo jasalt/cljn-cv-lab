@@ -1,0 +1,124 @@
+(ns cvlab.qt.pairs-tab-test
+  "Offscreen: the Pairs page makes pairs from clicks in the two pictures,
+   drags and deletes them, reports held-out error, sets the ANN delay or
+   hands it to the estimate, saves, and releases its pictures."
+  (:require [cljn-qt.core :as qt]
+            [cljn-qt.test :as t]
+            [cvlab.qt.pairs-tab :as tab]
+            [cvlab.scene :as scene]
+            [cvlab.vision :as cv]))
+
+(defonce failures (atom []))
+(defn- check [label ok] (when-not ok (swap! failures conj label)) ok)
+
+(defn- steps [ms & fs]
+  (if (empty? fs)
+    (qt/stop!)
+    (qt/later! ms (fn []
+                    (try ((first fs))
+                         (catch :default ex
+                           (swap! failures conj (str "step " (count fs) " threw: " (if (nil? ex) "non-ex-info" (or (ex-message ex) (pr-str ex)))))))
+                    (apply steps ms (rest fs))))))
+
+(defonce page (atom nil))
+(defonce changes (atom []))
+(defonce saved (atom nil))
+
+(defn- widget-point [side [px py]]
+  (let [c (get-in @page [:canvases side])
+        size (qt/get c :size)
+        {:keys [scale x y]} (scene/fit 640 360 (:width size) (:height size))]
+    [(+ x (* scale px)) (+ y (* scale py))]))
+
+(defn- click! [side p & [button]]
+  (let [[x y] (widget-point side p) c (get-in @page [:canvases side])]
+    (t/mouse! c :press x y (or button :left))
+    (t/mouse! c :release x y (or button :left))))
+
+(defn- pairs [] (:pairs (:tool @(:state @page))))
+(defn- status [] (qt/get (get-in @page [:ids :status]) :text))
+
+;; FNN = ANN * 1.5 + (20, 10), on a spread of landmarks.
+(defn- fnn-of [[x y]] [(+ 20 (* 1.5 x)) (+ 10 (* 1.5 y))])
+(def landmarks [[40 40] [380 40] [40 200] [380 200] [200 120]])
+
+(defn -main [& _]
+  (let [live0 (cv/live-count)]
+    (qt/run!
+      (fn []
+        (reset! page
+                (tab/make! {:pairs [] :offset-ms 20000
+                            :snapshot (fn [_] (cv/blank 640 360 30 40 50))
+                            :on-change (fn [s] (swap! changes conj s))
+                            :save! (fn [s] (reset! saved s) (str "somewhere.scene.edn"))}))
+        (qt/set! (:root @page) :size {:width 1000 :height 500})
+        (qt/show! (:root @page))
+        (let [ids (:ids @page)]
+          (steps 200
+            (fn []
+              (check "no pictures yet" (re-find #"No pictures yet" (status)))
+              (check "manual delay shown" (and (= 20000 (qt/get (:offset ids) :value)) (not (qt/get (:auto ids) :checked))))
+              ((:refresh! @page)))
+            (fn []
+              (check "pictures taken" (= #{:ann :fnn} (set (keys (:snaps @(:state @page))))))
+              (check "status asks for a landmark" (re-find #"0 pairs; fusion needs 4" (status)))
+              (click! :ann [40 40]))
+            (fn []
+              (check "half a pair is pending" (= :ann (:side (:pending (:tool @(:state @page))))))
+              (check "status says where to click next" (re-find #"FNN picture" (status)))
+              (check "nothing published yet" (empty? @changes))
+              (click! :fnn (fnn-of [40 40])))
+            (fn []
+              (check "a pair from two clicks" (= 1 (count (pairs))))
+              (let [[ax ay fx fy] (first (pairs))]
+                (check "pair in frame pixels" (and (< (abs (- ax 40)) 1.5) (< (abs (- fx 80)) 1.5) (< (abs (- fy 70)) 1.5))))
+              (check "published" (= 1 (count (:pairs (last @changes)))))
+              ;; The rest, starting from FNN for some.
+              (doseq [[i p] (map vector (range) (rest landmarks))]
+                (if (even? i)
+                  (do (click! :ann p) (click! :fnn (fnn-of p)))
+                  (do (click! :fnn (fnn-of p)) (click! :ann p)))))
+            (fn []
+              (check "five pairs" (= 5 (count (pairs))))
+              (check "held-out error is small" (re-find #"5 pairs\. Held-out error .* under the 35 px" (status)))
+              ;; Drag pair 5's FNN point 60 frame px away: its error goes over the gate.
+              (let [c (get-in @page [:canvases :fnn])
+                    [x y] (widget-point :fnn (fnn-of [200 120]))
+                    [x2 y2] (widget-point :fnn (mapv + (fnn-of [200 120]) [60 0]))]
+                (t/mouse! c :press x y :left)
+                (t/mouse! c :move x2 y2 :left)
+                (t/mouse! c :release x2 y2 :left)))
+            (fn []
+              (check "drag moved the FNN point only"
+                     (let [[ax _ fx _] (nth (pairs) 4)] (and (< (abs (- ax 200)) 1.5) (< (abs (- fx 380)) 1.5))))
+              (check "status says over the gate, without naming a pair of five"
+                     (re-find #"over the 35 px match gate\. With under 8 pairs" (status)))
+              (check "the move was published" (= (pairs) (:pairs (last @changes))))
+              ;; Right-click deletes it.
+              (click! :ann [200 120] :right))
+            (fn []
+              (check "right-click deletes the pair" (= 4 (count (pairs))))
+              (check "four pairs: no held-out error yet" (re-find #"4 pairs fit; add one more" (status)))
+              ;; Delay: manual value, then the estimate.
+              (qt/set! (:offset ids) :value 21500))
+            (fn []
+              (check "manual delay published" (= 21500 (:offset-ms (last @changes))))
+              (t/click! (:auto ids)))
+            (fn []
+              (check "estimate: nil delay published" (and (contains? (last @changes) :offset-ms) (nil? (:offset-ms (last @changes)))))
+              (check "spin box disabled while estimating" (not (qt/get (:offset ids) :enabled)))
+              (t/click! (:save ids)))
+            (fn []
+              (check "save gets pairs and nil delay" (and (= 4 (count (:pairs @saved))) (nil? (:offset-ms @saved))))
+              (check "status says saved" (re-find #"^Saved to somewhere" (status)))
+              (t/click! (:auto ids)))
+            (fn []
+              (check "manual again restores the spin box value" (= 21500 (:offset-ms (last @changes))))
+              ((:close! @page)))
+            (fn []
+              (check "pictures released" (= live0 (cv/live-count)))
+              (qt/destroy! (:root @page)))))))
+    (if (empty? @failures)
+      (println "pairs page picks pairs, reports held-out error, sets the delay and saves")
+      (do (println "pairs page test FAILED:" (pr-str @failures))
+          (throw (ex-info "pairs page test failed" {:failures @failures}))))))

@@ -24,6 +24,8 @@
    ;; A road polygon with a gate line across it.
    :scene [[:stroke 1.5 true] [:line 2 13 5.5 3] [:line 5.5 3 10.5 3] [:line 10.5 3 14 13]
            [:line 14 13 2 13] [:line 3.8 8 12.2 8]]
+   ;; Two points joined: a landmark pair.
+   :pairs [[:stroke 1.5 true] [:circle 4 11 2.2] [:circle 12 5 2.2] [:line 5.8 9.6 10.2 6.4]]
    :settings (let [d 0.7071]
                (into [[:stroke 2.4 false] [:circle 8 8 4.1] [:stroke 2.6 false]]
                      (for [[dx dy] [[1 0] [d d] [0 1] [(- d) d] [-1 0] [(- d) (- d)] [0 -1] [d (- d)]]]
