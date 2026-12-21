@@ -1,0 +1,30 @@
+(ns cvlab.processor-bench
+  "The real traffic/processor per frame on a recording, with and without the
+   observation record file, per quarter of the run (the middle has the dense crowd).
+
+   bb run processor-bench traffic.edn fnn video.ts [frames] [record]"
+  (:require [cvlab.traffic :as traffic] [cvlab.vision :as cv]))
+
+(defn- now-ms [] (* 1000.0 (cv/now-seconds)))
+
+(defn -main [& [config-path camera video n record]]
+  (let [config (cond-> (get (read-string (slurp config-path)) (keyword camera))
+                 record (assoc :record "target/processor-bench2.out"))
+        n (or (some-> n parse-long) 300)
+        src (cv/open! {:kind :file :path video})
+        process (traffic/processor (keyword camera) config (atom {}) 1)
+        times (atom [])]
+    (spit "target/processor-bench2.out" "")
+    (try
+      (dotimes [i n]
+        (let [m (cv/grab src)]
+          (dotimes [_ 2] (cv/release! (cv/grab src)))
+          (let [t (now-ms)]
+            (try (process m {:generation 1 :frame-id i :acquired-ms (long (* i 100)) :source-ms (* i 100.0)})
+                 (finally (cv/release! m)))
+            (swap! times conj (- (now-ms) t)))))
+      (finally (cv/close! src)))
+    (let [xs @times q (fn [a b] (/ (reduce + (subvec xs a b)) (double (- b a))))
+          k (quot n 4)]
+      (println (format "frames {} mean by quarter: {:.1f} {:.1f} {:.1f} {:.1f} ms"
+                       n (q 0 k) (q k (* 2 k)) (q (* 2 k) (* 3 k)) (q (* 3 k) n))))))

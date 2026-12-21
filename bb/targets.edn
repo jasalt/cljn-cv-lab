@@ -10,6 +10,7 @@
  "traffic.main" {:ns cvlab.qt.traffic :flavour :qt}
  "replay.main" {:ns cvlab.replay :flavour :core}
  "tracker-bench" {:ns cvlab.tracker-bench :flavour :qt}
+ "processor-bench" {:ns cvlab.processor-bench :flavour :qt}
  "tracker-diff" {:ns cvlab.tracker-diff :flavour :qt}
  "tracker-dbg" {:ns cvlab.tracker-dbg :flavour :qt}
  "qt.traffic-test" {:ns cvlab.qt.traffic-test :flavour :qt :success "^traffic window passed$"}

@@ -23,4 +23,15 @@
         p (fn [q] (nth ms (min (dec (count ms)) (int (* q (count ms))))))]
     (println (format "frames {} objects/frame {:.1f}  read {:.0f} ms  advance {:.0f} ms  per frame p50 {:.1f} p95 {:.1f} max {:.1f} ms"
                      (count xs) objects (- t1 t0) (- t2 t1) (p 0.5) (p 0.95) (last ms)))
-    (println "totals" (pr-str (:totals state)))))
+    (println "totals" (pr-str (:totals state)))
+    ;; Grid build vs matching, on the busiest frames.
+    (let [state (reduce #(traffic/advance %1 %2 config) {} (take 600 xs))
+          o (nth xs 600)
+          t (:acquired-ms o)
+          active (into {} (filter (fn [[_ tr]] (<= 0 (- t (:t tr)) 900)) (:tracks state)))
+          t0 (now-ms)
+          index (#'traffic/track-index active t)
+          t1 (now-ms)]
+      (println (format "frame 600: objects {} active tracks {} cells {} entries {}  index build {:.1f} ms"
+                       (count (:objects o)) (count active) (count index)
+                       (reduce + (map count (vals index))) (- t1 t0))))))
