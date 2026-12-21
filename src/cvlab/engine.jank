@@ -87,9 +87,9 @@
       (swap! window assoc :t0 t :n 0 :gap 0.0))))
 
 (def max-buffer-ms
-  "Largest playout delay. A 720p frame is about 2.8 MB, so 4 s at 30 fps
-   holds about 340 MB per camera."
-  4000)
+  "Largest playout delay. A 720p frame is about 2.8 MB; the queue holds up to
+   (po/max-items d) frames, 405 at 10 s, so about 1.1 GB per camera."
+  10000)
 
 (defn buffer-ms
   "The playout delay in ms for ctx: its :buffer-ms atom (live sources only),

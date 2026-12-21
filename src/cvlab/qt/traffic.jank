@@ -18,7 +18,8 @@
 (defonce analysis (atom #{}))
 
 ;; Playout delay for live feeds, ms (see cvlab.playout); both cameras.
-(defonce buffer-ms (atom 0))
+(def default-buffer-ms 4000)
+(defonce buffer-ms (atom default-buffer-ms))
 
 (defn- draw [ctx config-atom w h]
   (let [config @config-atom
@@ -112,10 +113,10 @@
   "opts: :scene-path, where the Scene page saves and where an earlier scene is
    loaded from (without it the page can't save); :analysis, the set of
    `analysis-steps` switched on at start (default none); :buffer-ms, the
-   playout delay at start (default 0)."
+   playout delay at start (default `default-buffer-ms`, 4000)."
   [config-in contexts & [{:keys [scene-path] :as opts}]]
   (reset! analysis (set (:analysis opts #{})))
-  (reset! buffer-ms (long (:buffer-ms opts 0)))
+  (reset! buffer-ms (long (:buffer-ms opts default-buffer-ms)))
   (let [config (scene-file/apply-to-config config-in (when scene-path (scene-file/load! scene-path)))
         atoms (into {} (map (fn [camera] [camera (atom (get config camera))]) [:fnn :ann]))
         ;; What fusion reads each pass; the Pairs page replaces it.
@@ -133,7 +134,7 @@
         _ (qt/make :QWidget {:stretch 1} diagnostics)
         _ (qt/make :QLabel {:text "Buffer:"} diagnostics)
         buffer-box (qt/make :QSpinBox {:object-name "buffer-ms" :minimum 0 :maximum engine/max-buffer-ms
-                                       :single-step 250 :suffix " ms" :value @buffer-ms
+                                       :single-step 500 :suffix " ms" :value @buffer-ms
                                        :tool-tip "Delay live feeds by this much and play frames evenly by stream time. YouTube live arrives in about 2 s bursts; 0 shows frames as they arrive."}
                             diagnostics)
         status (qt/make :QLabel {:text "Local counts only"} live)

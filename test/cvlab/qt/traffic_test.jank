@@ -47,7 +47,9 @@
               ;; The demo config has no :detector, so only track is timed.
               (check "all steps on: track is timed" (contains? (:timings @(:current (:fnn @contexts))) :track))
               (check "diagnostic boxes ticked" (qt/get (find-widget "analysis-detect") :checked))
-              (check "buffer starts at 0" (and (zero? @app/buffer-ms) (zero? (qt/get (find-widget "buffer-ms") :value))))
+              (check "buffer starts at 4000" (and (= 4000 @app/buffer-ms) (= 4000 (qt/get (find-widget "buffer-ms") :value))))
+              (qt/set! (find-widget "buffer-ms") :value 99999)
+              (check "buffer box stops at 10000" (= 10000 (qt/get (find-widget "buffer-ms") :value)))
               (qt/set! (find-widget "buffer-ms") :value 2500)
               (check "buffer box sets the playout delay" (= 2500 @app/buffer-ms))
               (qt/set! (find-widget "buffer-ms") :value 0)
