@@ -7,12 +7,23 @@
 
 (def demo {:fnn {:source engine/default-source} :ann {:source engine/default-source}})
 
+;; Analysis steps the user can switch on one at a time to see what each costs
+;; (Diagnostics row). All off at start: the window then only decodes and
+;; shows the feeds. Processor steps are `traffic/steps`; :overlay draws
+;; boxes, trails and shapes; :fusion runs the ANN/FNN matcher.
+(def analysis-steps
+  [[:detect "Detect"] [:track "Track + count"] [:view-check "View check"]
+   [:history "History"] [:record "Record"] [:overlay "Overlay"] [:fusion "Fusion"]])
+
+(defonce analysis (atom #{}))
+
 (defn- draw [ctx config-atom w h]
   (let [config @config-atom
+        overlay? (contains? @analysis :overlay)
         current @(:current ctx) obs (:observation current)
         {:keys [width height]} (:size obs)
-        cmds (vm/frame-scene @(:state ctx) current w h)]
-    (if-not obs cmds
+        cmds (vm/frame-scene @(:state ctx) (if overlay? current (some-> current (assoc :shapes []))) w h)]
+    (if (or (not obs) (not overlay?)) cmds
       (let [{:keys [scale x y]} (scene/fit width height w h)
             line (fn [color points]
                    [:polyline color 2 (mapv (fn [[u v]] [(+ x (* scale width u)) (+ y (* scale height v))]) points)])]
@@ -27,7 +38,7 @@
         column (qt/make :QWidget {:layout :vbox :stretch 1} parent)
         history (atom {})
         ctx (engine/make {:timestamps? true :retry (:retry config {})
-                          :make-process #(traffic/processor camera config-atom history %)})
+                          :make-process #(traffic/processor camera config-atom history % analysis)})
         title (name camera)
         _ (qt/make :QLabel {:text title} column)
         view (canvas/make (fn [_ w h] (draw ctx config-atom w h))
@@ -58,7 +69,11 @@
                        (canvas/update! view)
                        (let [s @(:state ctx) result @(:current ctx)]
                          (qt/set! label :text
-                           (or (:error s) (str (format "{:.1f} fps" (double (:fps s)))
+                           (or (:error s) (str (format "shown {:.1f} fps · source {:.1f} fps, max gap {:.0f} ms · process {:.0f} ms"
+                                                       (double (:fps s)) (double (or (:src-fps s) 0)) (double (or (:src-gap-ms s) 0))
+                                                       (double (:proc-ms s)))
+                                               (when-let [t (seq (:timings result))]
+                                                 (str " (" (str/join ", " (for [[k ms] (sort-by key t)] (format "{} {:.0f}" (name k) (double ms)))) ")"))
                                                "  Now " (pr-str (:now (:stats result)))
                                                "  Crossings " (pr-str (:totals (:stats result)))
                                                (let [{:keys [view suspended?]} (:stats result)]
@@ -90,8 +105,10 @@
 
 (defn ui
   "opts: :scene-path, where the Scene page saves and where an earlier scene is
-   loaded from (without it the page can't save)."
-  [config-in contexts & [{:keys [scene-path]}]]
+   loaded from (without it the page can't save); :analysis, the set of
+   `analysis-steps` switched on at start (default none)."
+  [config-in contexts & [{:keys [scene-path] :as opts}]]
+  (reset! analysis (set (:analysis opts #{})))
   (let [config (scene-file/apply-to-config config-in (when scene-path (scene-file/load! scene-path)))
         atoms (into {} (map (fn [camera] [camera (atom (get config camera))]) [:fnn :ann]))
         ;; What fusion reads each pass; the Pairs page replaces it.
@@ -101,11 +118,17 @@
         ;; The live page is parentless until the switcher adopts it.
         live (qt/make :QWidget {:layout :vbox :object-name "live-page"})
         row (qt/make :QWidget {:layout :hbox :stretch 1} live)
+        diagnostics (qt/make :QWidget {:layout [:hbox {:margins 0}] :object-name "diagnostics"} live)
+        _ (qt/make :QLabel {:text "Analysis:" :tool-tip "Switch steps on one at a time and watch the fps line under each feed"} diagnostics)
+        step-boxes (into {} (for [[k text] analysis-steps]
+                              [k (qt/make :QCheckBox {:text text :object-name (str "analysis-" (name k))
+                                                      :checked (contains? @analysis k)} diagnostics)]))
+        _ (qt/make :QWidget {:stretch 1} diagnostics)
         status (qt/make :QLabel {:text "Local counts only"} live)
         label-status (qt/make :QLabel {:object-name "label-status"} live)
         ;; Once there is a matrix; it then follows fusion-settings.
         start-fusion! (fn []
-                        (when (and (nil? @fusion) (:matrix @fusion-settings))
+                        (when (and (nil? @fusion) (:matrix @fusion-settings) (contains? @analysis :fusion))
                           (reset! fusion
                             (fusion/start! fusion-settings {:fnn (:history (:fnn @contexts)) :ann (:history (:ann @contexts))}
                                            {:on-result (fn [{:keys [text]}]
@@ -127,6 +150,15 @@
     (qt/on-event! win :close (fn [_] (doseq [w (vals @labelers)] ((:close! w))) nil))
     (doseq [camera [:fnn :ann]] (swap! contexts assoc camera (pane! row camera (get atoms camera) open-label!)))
     (start-fusion!)
+    (doseq [[k box] step-boxes]
+      (qt/on! box :toggled
+              (fn [on?]
+                (swap! analysis (if on? conj disj) k)
+                (when (= k :fusion)
+                  (if on?
+                    (start-fusion!)
+                    (do (some-> @fusion fusion/stop!) (reset! fusion nil)
+                        (qt/set! status :text "Fusion off")))))))
     ;; The Scene page edits the same atoms the processors read every frame.
     (let [snapshot (fn [camera]
                      (when-let [f (some-> (get @contexts camera) :current deref :frame)]

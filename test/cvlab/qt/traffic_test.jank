@@ -36,7 +36,7 @@
     (try
       (qt/run!
         (fn []
-          (app/ui config contexts {:scene-path scene-path})
+          (app/ui config contexts {:scene-path scene-path :analysis (set (map first app/analysis-steps))})
           ;; GUI liveness: a 20 ms timer keeps firing while both feeds and fusion run.
           (letfn [(probe [] (swap! ticks inc) (qt/later! 20 probe))] (probe))
           (steps 700
@@ -44,6 +44,9 @@
               (reset! ok (and (= 2 (cv/open-count))
                               (:text @(:result @app/fusion))
                               (every? (fn [c] (and (pos? (:frames @(:state c))) (seq (:frames @(:history c))))) (vals @contexts))))
+              ;; The demo config has no :detector, so only track is timed.
+              (check "all steps on: track is timed" (contains? (:timings @(:current (:fnn @contexts))) :track))
+              (check "diagnostic boxes ticked" (qt/get (find-widget "analysis-detect") :checked))
               (check "label button enabled with :recording" (qt/get (find-widget "label-fnn") :enabled))
               (check "label button disabled without :recording" (not (qt/get (find-widget "label-ann") :enabled)))
               (t/click! (find-widget "label-fnn")))
@@ -120,6 +123,31 @@
               (let [saved (sf/load! scene-path)]
                 (check "pairs save keeps the scene shapes" (= 3 (count (get-in saved [:fnn :zone]))))
                 (check "saved pairs and delay" (and (= 3 (count (:pairs saved))) (= 1500 (:offset-ms saved)))))
+              ;; Four pairs again so fusion can run in the next steps.
+              (doseq [[side p] [[:ann [20 60]] [:fnn [20 60]]]]
+                (let [c (get-in @app/pairs-page [:canvases side])
+                      {iw :width ih :height} (cv/size (get-in @(:state @app/pairs-page) [:snaps side]))
+                      size (qt/get c :size)
+                      {:keys [scale x y]} (scene/fit iw ih (:width size) (:height size))]
+                  (t/mouse! c :press (+ x (* scale (first p))) (+ y (* scale (second p))) :left)
+                  (t/mouse! c :release (+ x (* scale (first p))) (+ y (* scale (second p))) :left))))
+            (fn []
+              (check "four pairs: matrix back" (some? (:matrix @(:fusion-settings @app/switcher)))))
+            (fn []
+              ;; Switching steps off: no detect/track timings, fusion stops.
+              (t/click! (find-widget "analysis-detect"))
+              (t/click! (find-widget "analysis-track"))
+              (t/click! (find-widget "analysis-fusion")))
+            (fn []
+              ;; Sampled once a second, so checked late.
+              (check "source rate is measured" (some? (:src-fps @(:state (:fnn @contexts)))))
+              (check "detect and track off" (not (contains? @app/analysis :detect)))
+              (check "no detect timing once off"
+                     (let [t (:timings @(:current (:fnn @contexts)))] (not (or (contains? t :detect) (contains? t :track)))))
+              (check "fusion stopped" (nil? @app/fusion))
+              (t/click! (find-widget "analysis-fusion")))
+            (fn []
+              (check "fusion back on" (some? @app/fusion))
               (qt/invoke! (:win @app/switcher) :close))
             (fn []
               (check "closing the main window closes the label window" (empty? @app/labelers))))))
