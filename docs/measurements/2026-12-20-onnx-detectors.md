@@ -177,3 +177,39 @@ The 855 + 309 person crossings on FNN are not counts of people: a track that jum
 - **Replay speed.** FNN with VisDrone dropped from 419 s to 77 s (ANN in parallel: 46 s), against 39 s with YOLO11s. The 1240 processed frames span 124 s of video (stride 3 of a 30 fps feed, 10 processed frames per second), so 77 s is about 16 processed frames per second, faster than real time at that rate. That includes decoding every frame, and it is not a live measurement.
 - The person crossing counts (896 / 327) are still not people counts: tracks jump between neighbours in a crowd.
 
+## Density model: DM-Count (`12o`)
+
+`mlboydaisuke/DM-Count-Crowd-OpenVINO` `dmcount.onnx` (86 MB, MIT, sha256 `3e5a6c65…d96197`; DM-Count VGG19 trained on UCF-QNRF). Input `[1,3,512,512]` RGB, ImageNet-normalized; output `[1,1,64,64]`, and the sum of the map is the count. It is not in the repo or wired into the native loader; I ran it from Python with onnxruntime (`target/onnx/dm*.py`) on the same recording (`live-20261221-0910`). The question was whether it counts the crowds the detectors miss.
+
+**Speed (one 512×512 tile).** CPU 629 ms (measured, p50 of 8). onnxruntime's CoreML provider on the Neural Engine 24 ms (GPU 48 ms), with the same sum as the CPU run (155.3 vs 155.3). 45 of 47 nodes go to Core ML. A 1280×720 frame needs 6 tiles at full size, 4 at 0.75 scale, 2 at 0.5. At 0.75 scale that is about 100 ms of inference per frame on the Neural Engine (4 × 24 ms, estimated; measured 0.18–0.22 s per frame including Python decode and tiling).
+
+**The count depends strongly on the input scale.** Same frames, tiles of the frame resized by the factor shown, density summed:
+
+| Frame | VisDrone boxes | whole frame squeezed to 512 | tiles ×1.0 | ×0.75 | ×0.5 |
+|---|---:|---:|---:|---:|---:|
+| FNN 10 | 107 | 174 | 388 | 308 | 217 |
+| FNN 40 | 350 | 161 | 497 | 377 | 269 |
+| FNN 70 | 350 | 144 | 438 | 374 | 249 |
+| FNN 100 | 138 | 155 | 322 | 280 | 201 |
+| ANN 10 | 4 | 110 | 214 | 175 | 112 |
+| ANN 40 | 7 | 94 | 191 | 153 | 101 |
+| ANN 70 | 106 | 266 | 396 | 342 | 280 |
+| ANN 100 | 42 | 96 | 181 | 149 | 92 |
+
+The same frame gives 1.5–2× different totals depending on scale, and squeezing the whole frame (the obvious cheap use) gives the lowest and flattest numbers. I have no labeled count, so I do not know which scale is right. The model was trained on photos with people roughly 10–50 px tall; people here are 15–25 px (FNN) and bigger near the ANN camera, so the scale that matches may differ by camera.
+
+**Against the VisDrone detector** (24 frames, 5 s apart, scale 0.75, 4×3 cells per frame):
+
+| Feed | DM total mean | VisDrone total mean | correlation of totals | per-cell correlation | frame-to-frame change in DM total |
+|---|---:|---:|---:|---:|---:|
+| FNN | 336 | 221 | 0.77 | 0.84 | 9% |
+| ANN | 206 | 49 | 0.87 | 0.31 | 13% |
+
+- On FNN the two agree on where the crowd is (cell correlation 0.84) and DM counts about 50% more. In the right-hand crop of frame 70 (400×300 px) DM says 132 (×1.0) or 108 (×0.75) against VisDrone's 93. I looked at the zoomed crop and could not count it myself with any confidence, so I cannot say which is closer.
+- On ANN the totals follow each other (0.87) but cells do not (0.31). In cells where VisDrone found at most 10 people, DM found 14 on average. The heatmap puts the density in the packed far crowd, which VisDrone does not detect and which a human can see is full of people, so DM is likely counting people that VisDrone misses. In cells where VisDrone found 40 or more, DM gave 31 against VisDrone's 42, a small undercount near the camera. Both statements need labels to confirm.
+- On ANN it also puts density on the faces of the billboard and the poster (a few points), small next to the total but not zero. On FNN the corrected heatmap overlay (frame 70) puts the blobs on pedestrians and crowded sidewalks; I saw no obvious false regions, but I looked at one frame.
+
+**What this settles.** A density map gives a stable per-zone crowd number on both feeds, quickly and with no tracker, and it sees the far ANN crowd that the detectors do not. It does not give a trustworthy absolute count yet: the scale sensitivity alone is about a factor of two.
+
+**Not done:** labeled counts for even a few frames (needs a person to annotate: that sets the scale and the error), converting DM-Count to a native Core ML package, other density models (CLIP-EBC, P2PNet), rain.
+
