@@ -1,6 +1,6 @@
 (ns cvlab.traffic-test
   (:include "cstdlib")
-  (:require [cvlab.engine :as engine] [cvlab.traffic :as traffic] [cvlab.fusion :as fusion] [cvlab.replay :as replay] [cvlab.vision :as cv]))
+  (:require [clojure.string] [cvlab.engine :as engine] [cvlab.traffic :as traffic] [cvlab.fusion :as fusion] [cvlab.replay :as replay] [cvlab.vision :as cv]))
 
 (defn check [v] (when-not v (throw (ex-info "traffic assertion failed" {}))))
 (def zone [[0 0] [1 0] [1 1] [0 1]])
@@ -150,6 +150,22 @@
           (check (not (:suspended? (:stats r))))
           (check (= 1 (count (traffic/frames @history)))))
         (finally (doseq [m [same zoomed small]] (cv/release! m)))))
+    ;; A config atom is read again for every frame (no detector here, so the
+    ;; observable part is :record; :gate :zone and :masks come from the same map).
+    (let [a-file (str "target/processor-atom-a.out") b-file (str "target/processor-atom-b.out")
+          conf (atom {:record a-file})
+          process (traffic/processor :fnn conf (atom {}) 1)
+          img (cv/blank 40 30 0 0 0)
+          stamp (fn [t] {:generation 1 :frame-id t :acquired-ms t})]
+      (spit a-file "") (spit b-file "")
+      (try
+        (process img (stamp 0))
+        (swap! conf assoc :record b-file)
+        (process img (stamp 100))
+        (process img (stamp 200))
+        (check (= 1 (count (clojure.string/split-lines (slurp a-file)))))
+        (check (= 2 (count (clojure.string/split-lines (slurp b-file)))))
+        (finally (cv/release! img))))
     ;; Fusion runs on its own thread and stops promptly.
     (let [h (atom {:generation 1 :frames [frame]})
           seen (atom nil)

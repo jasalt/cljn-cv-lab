@@ -125,16 +125,21 @@
    With a :reference image, the view is checked every :check-ms (default
    5000) and whenever the frame size changes. While the view is invalid,
    tracks are dropped and gate counts stop (totals so far are kept), and the
-   camera's history is cleared so fusion can't use pre-drift positions."
-  [camera config history generation]
+   camera's history is cleared so fusion can't use pre-drift positions.
+
+   config may be a map or an atom holding one. An atom is read again for
+   every frame, so edited :gate, :zone and :masks apply from the next frame
+   (tracks and totals are kept)."
+  [camera config-in history generation]
   ;; Times are :acquired-ms, the shared monotonic clock; :source-ms only
   ;; detects media resets and is never compared across cameras.
   (reset! history {:generation generation :frames []})
-  (let [tracker (atom {}) view (atom nil) previous (atom nil)
-        {:keys [reference masks detector record check-ms drift-px]
-         :or {check-ms 5000 drift-px 12}} config]
+  (let [tracker (atom {}) view (atom nil) previous (atom nil)]
     (fn [frame stamp]
-      (let [size (cv/size frame) t (:acquired-ms stamp)
+      (let [config (if (map? config-in) config-in @config-in)
+            {:keys [reference masks detector record check-ms drift-px]
+             :or {check-ms 5000 drift-px 12}} config
+            size (cv/size frame) t (:acquired-ms stamp)
             reset? (discontinuity? @previous stamp)
             resized? (and @previous (not= size (:size @previous)))
             _ (reset! previous (assoc stamp :size size))
