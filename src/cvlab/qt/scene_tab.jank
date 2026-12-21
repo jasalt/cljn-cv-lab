@@ -1,0 +1,148 @@
+(ns cvlab.qt.scene-tab
+  "The Scene page: edit each camera's gate, zone and masks on a still of its
+   picture.
+
+     Camera [fnn v]  (Gate) (Zone) (Mask)  [New mask] [Delete shape] [Refresh picture] [Save]
+
+   Left-click adds a point to the chosen shape, or grabs the point under the
+   pointer (drag to move it); right-click deletes the point under the
+   pointer. A shape is used live as soon as it is finished (see
+   `shapes/usable`); Save writes all cameras to the scene file.
+
+   (make! {:cameras {:fnn config ...}   ; initial shapes come from each config
+           :order [:fnn :ann]           ; camera order in the list (default: sorted)
+           :snapshot (fn [camera])      ; a Mat the page owns, or nil
+           :on-change (fn [camera shapes])   ; finished shapes, after every edit
+           :save-path \"traffic.scene.edn\"})
+   -> {:root widget :ids :state atom :refresh! :close!}"
+  (:require [cljn-qt.core :as qt]
+            [cljn-qt.ui :as ui]
+            [clojure.string :as str]
+            [cvlab.qt.canvas :as canvas]
+            [cvlab.scene :as scene]
+            [cvlab.scene-file :as scene-file]
+            [cvlab.shape-tool :as tool]
+            [cvlab.shapes :as shapes]
+            [cvlab.vision :as cv]))
+
+(def grab-radius-px 10.0)
+
+(defn- tool-name [t] (case t :gate "Gate" :zone "Zone" :mask "Mask"))
+
+(defn- status-text [{:keys [shapes tool message]} camera snap]
+  (cond
+    message message
+    (nil? snap) "No picture yet. Wait for the camera, then press Refresh picture."
+    :else
+    (let [problems (shapes/problems shapes)]
+      (str (name camera) ": " (tool-name tool) " tool. "
+           (case tool
+             :gate "Click two points for the counting line."
+             :zone "Click the corners of the counted area."
+             :mask "Click the corners of an area to ignore; New mask starts another.")
+           (when (seq problems) (str "  Not used yet: " (str/join "; " problems) "."))))))
+
+(defn make!
+  [{:keys [cameras order snapshot on-change save-path]}]
+  (let [camera-keys (vec (or order (sort (keys cameras))))
+        state (atom {:camera (first camera-keys)
+                     :tools (into {} (map (fn [[k c]] [k (tool/start (shapes/from-config c) (if (seq (:zone c)) :zone :gate))]) cameras))
+                     :snaps {}})
+        closed? (atom false)
+        tree [:QWidget {:object-name "scene-page" :layout [:vbox {:margins 6}]}
+              [:QWidget {:layout [:hbox {:margins 0}]}
+               [:QLabel {:text "Camera:"}]
+               [:QComboBox {:id :camera :object-name "scene-camera"
+                            :items (mapv (fn [k] {:text (name k) :value k}) camera-keys)}]
+               [:QPushButton {:id :gate :object-name "tool-gate" :text "Gate" :checkable true :auto-exclusive true}]
+               [:QPushButton {:id :zone :object-name "tool-zone" :text "Zone" :checkable true :auto-exclusive true}]
+               [:QPushButton {:id :mask :object-name "tool-mask" :text "Mask" :checkable true :auto-exclusive true}]
+               [:QPushButton {:id :new-mask :object-name "new-mask" :text "New mask"}]
+               [:QPushButton {:id :delete :object-name "delete-shape" :text "Delete shape"}]
+               [:QWidget {:stretch 1}]
+               [:QPushButton {:id :refresh :object-name "refresh-picture" :text "Refresh picture"}]
+               [:QPushButton {:id :save :object-name "save-scene" :text "Save" :enabled (boolean save-path)}]]
+              [:QWidget {:id :canvas-host :layout [:vbox {:margins 0}] :stretch 1}]
+              [:QLabel {:id :status :object-name "scene-status" :word-wrap true}]]
+        {root :root ids :ids} (ui/build tree)
+        current-tool (fn [] (get-in @state [:tools (:camera @state)]))
+        current-snap (fn [] (get-in @state [:snaps (:camera @state)]))
+        alive? (fn [] (and (not @closed?) (qt/alive? root)))
+        canvas-widget (atom nil)
+        repaint! (fn [] (when (and (alive?) @canvas-widget) (canvas/update! @canvas-widget)))
+        show-status! (fn [text]
+                       (when (alive?) (qt/set! (:status ids) :text text)))
+        sync-controls! (fn []
+                         (when (alive?)
+                           (let [t (current-tool)]
+                             (qt/set-quiet! (get ids (:tool t)) :checked true)
+                             (show-status! (status-text t (:camera @state) (current-snap))))))
+        ;; Tell the app about the finished shapes of the current camera.
+        publish! (fn [] (when on-change (on-change (:camera @state) (shapes/usable (:shapes (current-tool))))))
+        set-tool-state! (fn [new-state]
+                          (let [camera (:camera @state)
+                                changed? (not= (:shapes new-state) (:shapes (current-tool)))]
+                            (swap! state assoc-in [:tools camera] new-state)
+                            (when changed? (publish!))
+                            (sync-controls!)
+                            (repaint!)))
+        image-size (fn [] (when-let [m (current-snap)] (cv/size m)))
+        radius-for (fn [{:keys [width height]}]
+                     (let [size (qt/get @canvas-widget :size)
+                           {:keys [scale]} (scene/fit width height (:width size) (:height size))]
+                       (if (pos? scale) (/ grab-radius-px scale) grab-radius-px)))
+        take-snapshot! (fn [camera]
+                         (when-let [m (snapshot camera)]
+                           (when-let [old (get-in @state [:snaps camera])] (cv/release! old))
+                           (swap! state assoc-in [:snaps camera] m)))
+        refresh! (fn [& [force?]]
+                   (when (alive?)
+                     (let [camera (:camera @state)]
+                       (when (or force? (nil? (get-in @state [:snaps camera])))
+                         (take-snapshot! camera))
+                       (sync-controls!)
+                       (repaint!))))
+        paint (fn [_ w h]
+                (let [snap (current-snap) t (current-tool)]
+                  (if-not snap
+                    [[:background "#101010"] [:text "#9e9e9e" 16 [16 32] "No picture yet"]]
+                    (let [{iw :width ih :height} (cv/size snap)]
+                      (into [[:background "#101010"] [:image snap]]
+                            (shapes/commands (:shapes t) iw ih w h {:selected (:selected t)}))))))
+        c (canvas/make paint {:object-name "scene-canvas" :minimum-size {:width 480 :height 300} :stretch 1} (:canvas-host ids))
+        close! (fn []
+                 (when-not @closed?
+                   (reset! closed? true)
+                   (doseq [m (vals (:snaps @state))] (cv/release! m))
+                   (swap! state assoc :snaps {})))]
+    (reset! canvas-widget c)
+    (canvas/on-mouse! c
+      (fn [{:keys [kind button point]}]
+        (when-let [size (image-size)]
+          (let [{:keys [width height]} size t (current-tool)]
+            (case kind
+              :press (set-tool-state! (tool/press t button point width height (radius-for size)))
+              :move (when (:drag? t) (set-tool-state! (tool/move t point width height)))
+              ;; The release position is the final move, in case no move event
+              ;; arrived at the end of the drag.
+              :release (when (:drag? t) (set-tool-state! (tool/release (tool/move t point width height))))
+              nil)))))
+    (qt/on! (:camera ids) :current-index-changed
+            (fn [_]
+              (when (alive?)
+                (swap! state assoc :camera (qt/current-data (:camera ids)))
+                (refresh!))))
+    (doseq [k [:gate :zone :mask]]
+      (qt/on! (get ids k) :clicked (fn [] (set-tool-state! (tool/select-tool (current-tool) k)))))
+    (qt/on! (:new-mask ids) :clicked (fn [] (set-tool-state! (tool/new-mask (current-tool)))))
+    (qt/on! (:delete ids) :clicked (fn [] (set-tool-state! (tool/delete-shape (current-tool)))))
+    (qt/on! (:refresh ids) :clicked (fn [] (refresh! true)))
+    (qt/on! (:save ids) :clicked
+            (fn []
+              (try
+                (scene-file/save! save-path (into {} (map (fn [[k t]] [k (:shapes t)])) (:tools @state)))
+                (show-status! (str "Saved to " save-path))
+                (catch cpp/jank.runtime.object_ref e
+                  (show-status! (str "NOT SAVED: " (or (ex-message e) "could not write the scene file")))))))
+    (refresh!)
+    {:root root :ids ids :state state :refresh! refresh! :close! close! :canvas c}))

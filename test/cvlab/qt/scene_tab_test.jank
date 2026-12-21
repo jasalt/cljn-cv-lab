@@ -1,0 +1,154 @@
+(ns cvlab.qt.scene-tab-test
+  "Offscreen: the Scene page shows a still, adds, drags and deletes points
+   with the mouse, hands finished shapes to the app as they change, switches
+   cameras, refuses to save unfinished shapes, saves, and releases pictures."
+  (:require [cljn-qt.core :as qt]
+            [cljn-qt.test :as t]
+            [cvlab.qt.scene-tab :as tab]
+            [cvlab.scene :as scene]
+            [cvlab.scene-file :as sf]
+            [cvlab.shapes :as shapes]
+            [cvlab.vision :as cv]))
+
+(defonce failures (atom []))
+(defn- check [label ok] (when-not ok (swap! failures conj label)) ok)
+
+(defn- steps [ms & fs]
+  (if (empty? fs)
+    (qt/stop!)
+    (qt/later! ms (fn []
+                    (try ((first fs))
+                         (catch :default ex
+                           (swap! failures conj (str "step " (count fs) " threw: " (if (nil? ex) "non-ex-info" (or (ex-message ex) (pr-str ex)))))))
+                    (apply steps ms (rest fs))))))
+
+(defn- near? [a b] (< (abs (- a b)) 0.01))
+(defn- same? [[a b] [c d]] (and (near? a c) (near? b d)))
+
+(defonce page (atom nil))
+(defonce changes (atom []))
+(defonce snapshots (atom 0))
+
+(defn- widget-point
+  "Widget pixel of normalized point [u v] on the 640 x 480 picture."
+  [[u v]]
+  (let [size (qt/get (:canvas @page) :size)
+        {:keys [scale x y]} (scene/fit 640 480 (:width size) (:height size))]
+    [(+ x (* scale 640 u)) (+ y (* scale 480 v))]))
+
+(defn- click! [uv & [button]]
+  (let [[x y] (widget-point uv) c (:canvas @page)]
+    (t/mouse! c :press x y (or button :left))
+    (t/mouse! c :release x y (or button :left))))
+
+(defn- shapes-of [camera] (:shapes (get-in @(:state @page) [:tools camera])))
+
+(defn -main [& _]
+  (let [path (str "target/scene-tab-test.scene.edn")
+        live0 (cv/live-count)]
+    (when (cv/file-exists? path) (cv/rename-file! path (str path ".old")))
+    (qt/run!
+      (fn []
+        (reset! page
+                (tab/make! {:cameras {:fnn {:zone [[0.1 0.1] [0.5 0.1] [0.3 0.4]] :source :x}
+                                      :ann {}}
+                            :order [:fnn :ann]
+                            :snapshot (fn [camera] (swap! snapshots inc) (cv/blank 640 480 30 40 50))
+                            :on-change (fn [camera s] (swap! changes conj [camera s]))
+                            :save-path path}))
+        (qt/set! (:root @page) :size {:width 800 :height 600})
+        (qt/show! (:root @page))
+        (let [ids (:ids @page)]
+          (steps 200
+            (fn []
+              (check "snapshot taken for the first camera" (= 1 @snapshots))
+              (check "zone tool is chosen when the config has a zone" (qt/get (:zone ids) :checked))
+              (check "status names the camera and tool" (re-find #"fnn: Zone tool" (qt/get (:status ids) :text)))
+              ;; Left-click on empty space adds a zone corner.
+              (click! [0.8 0.8]))
+            (fn []
+              (check "click adds a point" (= 4 (count (:zone (shapes-of :fnn)))))
+              (check "point is where we clicked" (same? [0.8 0.8] (last (:zone (shapes-of :fnn)))))
+              (check "finished zone was published" (= 4 (count (:zone (second (last @changes))))))
+              (check "published for the right camera" (= :fnn (first (last @changes)))))
+            ;; Drag the new corner.
+            (fn []
+              (let [[x y] (widget-point [0.8 0.8]) [x2 y2] (widget-point [0.7 0.6]) c (:canvas @page)]
+                (t/mouse! c :press x y :left)
+                (t/mouse! c :move x2 y2 :left)
+                (t/mouse! c :release x2 y2 :left)))
+            (fn []
+              (check "drag moves the point instead of adding" (and (= 4 (count (:zone (shapes-of :fnn)))) (same? [0.7 0.6] (last (:zone (shapes-of :fnn))))))
+              (check "the move is published" (same? [0.7 0.6] (last (:zone (second (last @changes)))))))
+            ;; Right-click deletes it again.
+            (fn [] (click! [0.7 0.6] :right))
+            (fn []
+              (check "right-click deletes the point" (= 3 (count (:zone (shapes-of :fnn)))))
+              (check "and publishes" (= 3 (count (:zone (second (last @changes)))))))
+            ;; Gate: one point is unfinished, so it is not published; the second finishes it.
+            (fn []
+              (t/click! (:gate ids))
+              (click! [0.2 0.9])
+              (check "one gate point: nothing but the zone is published"
+                     (= {} (dissoc (second (last @changes)) :zone)))
+              (check "status says what is missing" (re-find #"gate needs two points" (qt/get (:status ids) :text))))
+            (fn []
+              (click! [0.9 0.9])
+              (check "two gate points are published" (= 2 (count (:gate (second (last @changes))))))
+              ;; Saving with an unfinished mask is refused and says why.
+              (t/click! (:mask ids))
+              (click! [0.05 0.05]))
+            (fn []
+              (t/click! (:save ids))
+              (check "unfinished mask: not saved" (re-find #"NOT SAVED.*mask 1" (qt/get (:status ids) :text)))
+              (check "and no file written" (not (cv/file-exists? path)))
+              ;; Finish the mask, save.
+              (click! [0.15 0.05])
+              (click! [0.15 0.15]))
+            (fn []
+              (check "mask is published once it has three points" (= 1 (count (:masks (second (last @changes))))))
+              (t/click! (:save ids)))
+            (fn []
+              (check "saved" (re-find #"^Saved to" (qt/get (:status ids) :text)))
+              (let [saved (sf/load! path)]
+                (check "file has the fnn shapes" (and (= 3 (count (get-in saved [:fnn :zone]))) (= 2 (count (get-in saved [:fnn :gate]))) (= 1 (count (get-in saved [:fnn :masks])))))
+                (check "file lists the other camera, empty" (= {} (:ann saved))))
+              ;; Switch camera: its own tools, its own picture.
+              (t/choose-value! (:camera ids) :ann))
+            (fn []
+              (check "second camera got its own snapshot" (= 2 @snapshots))
+              (check "gate tool for an empty config" (qt/get (:gate ids) :checked))
+              (check "ann has no shapes yet" (= {} (shapes-of :ann)))
+              (check "status names ann" (re-find #"ann:" (qt/get (:status ids) :text)))
+              (click! [0.3 0.3]))
+            (fn []
+              (check "click lands on ann, not fnn" (and (= 1 (count (:gate (shapes-of :ann)))) (= 2 (count (:gate (shapes-of :fnn))))))
+              (t/choose-value! (:camera ids) :fnn))
+            (fn []
+              (check "back on fnn: no new snapshot" (= 2 @snapshots))
+              (t/click! (:refresh ids)))
+            (fn []
+              (check "refresh takes a new picture" (= 3 @snapshots))
+              ;; Clicks in the letterbox bars do nothing.
+              (let [c (:canvas @page) size (qt/get c :size) n (count (:zone (shapes-of :fnn)))]
+                (t/mouse! c :press 1 (/ (:height size) 2) :left)
+                (t/mouse! c :release 1 (/ (:height size) 2) :left)
+                (check "bar click adds nothing" (= n (count (:zone (shapes-of :fnn))))))
+              ;; Each camera keeps its own tool: fnn is still on Mask. Pick Gate, delete.
+              (t/click! (:gate ids))
+              (t/click! (:delete ids)))
+            (fn []
+              ;; Gate tool is on: delete removes the gate only.
+              (check "delete shape removes the gate" (nil? (:gate (shapes-of :fnn))))
+              (check "zone stays" (= 3 (count (:zone (shapes-of :fnn)))))
+              (check "removal is published" (not (contains? (second (last @changes)) :gate)))
+              ((:close! @page)))
+            (fn []
+              (check "close is harmless twice" (nil? ((:close! @page))))
+              (check "pictures released" (= live0 (cv/live-count)))
+              (qt/destroy! (:root @page)))))))
+    (when (cv/file-exists? path) (cv/rename-file! path (str path ".done")))
+    (if (empty? @failures)
+      (println "scene page edits shapes with the mouse, saves and releases pictures")
+      (do (println "scene page test FAILED:" (pr-str @failures))
+          (throw (ex-info "scene page test failed" {:failures @failures}))))))

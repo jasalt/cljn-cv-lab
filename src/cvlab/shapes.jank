@@ -137,6 +137,18 @@
              (str "mask " (inc i) " needs at least three points"))
            (when (out-of-range? (concat gate zone (apply concat masks))) ["a point lies outside the image"])))))
 
+(defn usable
+  "Only the finished shapes: a gate with two different points, a zone with
+   three or more, masks with three or more. What the live processor may be
+   given while a shape is half drawn. Out-of-range points are clamped."
+  [shapes]
+  (let [{:keys [gate zone masks]} shapes
+        done-masks (vec (filter (fn [m] (>= (count m) 3)) masks))]
+    (cond-> {}
+      (and (= 2 (count gate)) (not= (first gate) (second gate))) (assoc :gate (mapv clamp-point gate))
+      (>= (count zone) 3) (assoc :zone (mapv clamp-point zone))
+      (seq done-masks) (assoc :masks (mapv (fn [m] (mapv clamp-point m)) done-masks)))))
+
 (def colors {:gate "#ffcc00" :zone "#b388ff" :mask "#ff8a65" :selected "#ffffff"})
 
 (defn- square [[x y] r] [[(- x r) (- y r)] [(+ x r) (- y r)] [(+ x r) (+ y r)] [(- x r) (+ y r)] [(- x r) (- y r)]])

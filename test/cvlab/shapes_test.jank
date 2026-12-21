@@ -84,6 +84,18 @@
   (check "second mask unfinished" (= ["mask 2 needs at least three points"] (shapes/problems {:masks [tri [[0.1 0.1]]]})))
   (check "out of range" (= ["a point lies outside the image"] (shapes/problems {:zone [[0 0] [1 1] [1.5 0]]})))
 
+  ;; usable: finished shapes only.
+  (check "usable keeps finished shapes"
+         (= {:gate [[0.2 0.3] [0.4 0.2]] :zone tri :masks [tri]}
+            (shapes/usable {:gate [[0.2 0.3] [0.4 0.2]] :zone tri :masks [tri]})))
+  (check "usable drops a one-point gate" (= {} (shapes/usable {:gate [[0.2 0.3]]})))
+  (check "usable drops a degenerate gate" (= {} (shapes/usable {:gate [[0.2 0.3] [0.2 0.3]]})))
+  (check "usable drops a two-point zone" (= {} (shapes/usable {:zone [[0 0] [1 1]]})))
+  (check "usable keeps finished masks only" (= {:masks [tri]} (shapes/usable {:masks [[[0.1 0.1]] tri []]})))
+  (check "usable of nothing" (= {} (shapes/usable {})))
+  (check "usable output has no problems"
+         (empty? (shapes/problems (shapes/usable {:gate [[0.2 0.3]] :zone tri :masks [[[0 0]] tri]}))))
+
   ;; commands are valid drawing commands, in widget pixels.
   (let [s {:gate [[0.0 0.5] [1.0 0.5]] :zone tri :masks [[[0.8 0.8] [0.9 0.8] [0.9 0.9]] []]}
         cmds (shapes/commands s 640 480 640 480 {})]
