@@ -1,6 +1,6 @@
 (ns cvlab.engine
   (:require [cvlab.cli :as cli] [cvlab.errors :as errors]
-            [cvlab.pipeline :as p] [cvlab.vision :as cv]))
+            [cvlab.pipeline :as p] [cvlab.playout :as po] [cvlab.vision :as cv]))
 
 (def default-source cli/default-source)
 (def frame-ms 33)
@@ -86,27 +86,72 @@
       (swap! (:state ctx) assoc :src-fps (/ n (- t t0)) :src-gap-ms (* 1000.0 gap))
       (swap! window assoc :t0 t :n 0 :gap 0.0))))
 
+(def max-buffer-ms
+  "Largest playout delay. A 720p frame is about 2.8 MB, so 4 s at 30 fps
+   holds about 340 MB per camera."
+  4000)
+
+(defn buffer-ms
+  "The playout delay in ms for ctx: its :buffer-ms atom (live sources only),
+   clamped to 0..max-buffer-ms; 0 without one."
+  [ctx]
+  (if-let [a (:buffer-ms ctx)] (max 0 (min max-buffer-ms (long @a))) 0))
+
+(defn- swap-out!
+  "Swap a [state out] function into atom a; returns out."
+  [a f]
+  (let [out (atom nil)]
+    (swap! a (fn [s] (let [[s2 o] (f s)] (reset! out o) s2)))
+    @out))
+
+(defn- now-ms [] (* 1000.0 (cv/now-seconds)))
+
+(defn- consume! [ctx worker queue done]
+  ;; Takes what is due; when processing fell behind, only the newest due
+  ;; frame is processed and the rest are released, so display stays on time.
+  (while (and (not @done) (running? ctx worker))
+    (let [d (buffer-ms ctx) now (now-ms)
+          due (swap-out! queue (fn [s] (po/take-due s now d)))
+          state @queue]
+      (swap! (:state ctx) assoc :buffered (count (:items state)))
+      (if-let [v (peek due)]
+        (do (doseq [x (pop due)] (cv/release! (:frame x)))
+            ;; Stamp on the even media timeline, not the burst arrival.
+            (let [t (po/media-wall-ms v)]
+              (process! ctx worker (cond-> (select-keys v [:frame :stamp])
+                                     t (assoc-in [:stamp :acquired-ms] (long t))))))
+        ;; Short naps, so a changed delay applies at once.
+        (cv/sleep-ms (max 1 (min 20 (long (or (po/wait-ms state now d) 3)))))))))
+
 (defn- produce! [ctx worker spec]
-  ;; Only opt-in live sources drain continuously. The reader owns the source;
-  ;; the consumer takes ownership of each raw frame atomically before inference.
-  (let [src (cv/open! spec) live? (:live? spec) raw (atom nil) done (atom false)
+  ;; Only opt-in live sources drain continuously. The reader owns the source
+  ;; and queues frames; the consumer plays them out (see cvlab.playout) and
+  ;; owns each frame it takes. With no delay that is the newest frame.
+  (let [src (cv/open! spec) live? (:live? spec) done (atom false)
+        queue (atom (po/start))
         window (atom {:t0 (cv/now-seconds) :n 0 :gap 0.0 :last nil})
-        consumer (when live?
-                   (future
-                     (while (and (not @done) (running? ctx worker))
-                       (if-let [v (first (swap-vals! raw (constantly nil)))]
-                         (process! ctx worker v) (cv/sleep-ms 3)))))]
+        consumer (when live? (future (consume! ctx worker queue done)))]
     (try
       (loop [n 0]
         (when (running? ctx worker)
           (let [start (cv/now-seconds)
                 v (try (grab! ctx worker src n)
                        (catch cpp/jank.runtime.object_ref e
-                         (when live? (throw e))
+                         ;; A live stream that ends or fails first plays out
+                         ;; what it buffered.
+                         (when live?
+                           (loop []
+                             (when (and (seq (:items @queue)) (running? ctx worker))
+                               (cv/sleep-ms 10) (recur)))
+                           (throw e))
                          (problem! ctx worker "" e) nil))]
             (when v (count-grab! ctx window))
             (cond (nil? v) (cv/sleep-ms 100)
-                  live? (replace! raw v)
+                  live? (let [d (buffer-ms ctx)
+                              ;; Room for the delay plus a burst.
+                              cap (+ 60 (quot (* d 45) 1000))
+                              dropped (swap-out! queue (fn [s] (po/enqueue s (assoc v :pts (get-in v [:stamp :source-ms])) (now-ms) d cap)))]
+                          (doseq [x dropped] (cv/release! (:frame x))))
                   :else (do (process! ctx worker v)
                             (when-not (= :camera (:kind spec))
                               (let [wait (- frame-ms (* 1000 (- (cv/now-seconds) start)))]
@@ -115,8 +160,10 @@
       (finally
         (reset! done true)
         (cv/close! src)
-        (replace! raw nil)
-        (when consumer @consumer)))))
+        (when consumer @consumer)
+        ;; After the consumer stopped: nothing else takes from the queue.
+        (doseq [x (:items @queue)] (cv/release! (:frame x)))
+        (reset! queue (po/start))))))
 
 (declare launch!)
 

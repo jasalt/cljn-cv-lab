@@ -98,5 +98,29 @@
           (check "start supersedes retry" (and (= g (:generation @(:state ctx))) (:worker @(:state ctx)))))
         (finally (engine/shutdown! ctx))))
     (check "sources closed" (zero? (cv/open-count)))
+    ;; Playout buffer: a file read as a live source arrives as one burst (it
+    ;; reads as fast as it can); with a delay, frames are shown at the
+    ;; file's 10 fps, not all at once, and stamps follow media time.
+    (let [video (str "target/engine-buffer.avi")
+          _ (cv/write-test-video! video {:width 64 :height 48 :frames 30 :fps 10})
+          delay (atom 1000)
+          seen (atom [])
+          ctx (engine/make {:timestamps? true :buffer-ms delay
+                            :process (fn [m stamp] (swap! seen conj [(cv/now-seconds) (:acquired-ms stamp)]) m)})]
+      (try
+        (engine/start! ctx {:kind :file :path video :live? true :loop? false})
+        (cv/sleep-ms 700)
+        (check "nothing shown before the delay" (empty? @seen))
+        (check "frames wait in the buffer" (pos? (or (:buffered @(:state ctx)) 0)))
+        (until! "buffered frames come out" #(>= (count @seen) 10))
+        (let [[[t0 s0] & more] @seen [t9 s9] (nth @seen 9)
+              wall (* 1000 (- t9 t0)) media (- s9 s0)]
+          (check (str "paced at the file's rate, not at once: 9 frames in " wall " ms") (< 700 wall 1300))
+          (check (str "stamps 100 ms apart: " media) (< 850 media 950)))
+        ;; Delay 0 drains at once.
+        (reset! delay 0)
+        (cv/sleep-ms 300)
+        (check "delay 0 empties the buffer" (zero? (or (:buffered @(:state ctx)) 0)))
+        (finally (engine/stop! ctx 3000) (engine/drop-current! ctx))))
     (check "no frame leaks" (= base (cv/live-count)))
     (println "engine frames, errors, sources, snapshot and leaks passed")))
