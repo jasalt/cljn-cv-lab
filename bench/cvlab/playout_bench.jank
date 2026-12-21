@@ -1,0 +1,24 @@
+(ns cvlab.playout-bench
+  "Replay a logged arrival file ([[wall-ms pts-ms] ...], see
+   target/onnx/arrival_log.py) through cvlab.playout with a 5 ms tick and
+   report stalls, skips and the buffer level.
+   target/playout-bench <arrivals.edn> <delay-ms> ..."
+  (:require [cvlab.playout :as po]))
+
+(defn- run [arrivals d]
+  (let [end (+ (first (peek arrivals)) d 2000)]
+    (loop [t 0.0 left (seq arrivals) s (po/start) shown [] peak 0]
+      (if (> t end)
+        (let [gaps (map - (rest shown) shown)
+              stalls (filter #(> % 100) gaps)]
+          (println (str "delay " d " ms: shown " (count shown) "/" (count arrivals)
+                        ", stalls over 100 ms " (count stalls) ", max gap " (long (reduce max 0 gaps))
+                        " ms, skips " (:skips s) ", peak level " (long peak) " ms")))
+        (let [[now later] (split-with (fn [[a _]] (<= a t)) left)
+              s (reduce (fn [s [_ p]] (first (po/enqueue s {:pts p} t d (po/max-items d)))) s now)
+              [s due] (po/take-due s t d)]
+          (recur (+ t 5.0) later s (into shown (repeat (count due) t)) (max peak (po/level-ms s))))))))
+
+(defn -main [& [path & delays]]
+  (let [arrivals (vec (read-string (slurp path)))]
+    (doseq [d delays] (run arrivals (read-string d)))))
