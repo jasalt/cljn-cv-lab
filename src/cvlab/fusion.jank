@@ -72,6 +72,11 @@
               (if (or (contains? pairs f) (some #{a} (vals pairs))) pairs (assoc pairs f a)))
             {} candidates)))
 
+(def match-gate-px
+  "How far apart, in FNN pixels, a projected ANN vehicle and an FNN vehicle
+   may be to match."
+  35)
+
 (defn aligned [fnn ann offset matrix]
   (when (and matrix offset (seq fnn) (seq ann))
     (let [end (min (:acquired-ms (peek fnn)) (- (:acquired-ms (peek ann)) offset))
@@ -79,7 +84,7 @@
           a (when f (first (sort-by #(abs (- (:acquired-ms %) offset (:acquired-ms f))) ann)))]
       (when (and (:calibrated? f) (:calibrated? a)
                  (<= (abs (- (:acquired-ms a) offset (:acquired-ms f))) 150))
-        {:acquired-ms (:acquired-ms f) :pairs (matches f a matrix 35)}))))
+        {:acquired-ms (:acquired-ms f) :pairs (matches f a matrix match-gate-px)}))))
 
 (defn status
   "One fusion pass over two camera history values. Pure; returns a map with

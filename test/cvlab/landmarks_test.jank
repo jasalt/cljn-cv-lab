@@ -1,0 +1,65 @@
+(ns cvlab.landmarks-test
+  (:require [cvlab.landmarks :as lm]))
+
+(defonce failures (atom []))
+(defn- check [label ok] (when-not ok (swap! failures conj label)) ok)
+(defn- near? [a b tol] (< (abs (- a b)) tol))
+
+;; FNN = ANN scaled by 2 and shifted by (10, 20): an exact homography.
+(defn- truth [[x y]] [(+ 10 (* 2 x)) (+ 20 (* 2 y))])
+(defn- pair [p] (into (vec p) (truth p)))
+(def spread [[0 0] [100 0] [0 100] [100 100] [50 30] [20 80]])
+(def grid (vec (for [y [0 100 200 300] x [0 100 200 300]] [x y])))
+
+(defn -main [& _]
+  ;; Picking: ann click, fnn click -> one pair; order doesn't matter.
+  (let [s (-> (lm/start []) (lm/press :ann :left [10 20] 5) lm/release)]
+    (check "half a pair is pending" (= {:side :ann :point [10.0 20.0]} (:pending s)))
+    (check "no pair yet" (empty? (:pairs s)))
+    (let [s (-> s (lm/press :ann :left [30 40] 5) lm/release)]
+      (check "a second click on the same side replaces the pending half" (= [30.0 40.0] (:point (:pending s))))
+      (let [s (-> s (lm/press :fnn :left [70 80] 5) lm/release)]
+        (check "other side completes the pair" (= [[30.0 40.0 70.0 80.0]] (:pairs s)))
+        (check "nothing pending after" (nil? (:pending s)))
+        (let [t (-> (lm/start []) (lm/press :fnn :left [70 80] 5) lm/release (lm/press :ann :left [30 40] 5) lm/release)]
+          (check "fnn first gives the same pair" (= (:pairs s) (:pairs t))))
+        ;; Grab and drag a point.
+        (let [g (lm/press s :fnn :left [72 78] 5)]
+          (check "press near a point grabs it, adds nothing"
+                 (and (:drag? g) (= {:index 0 :side :fnn} (:selected g)) (nil? (:pending g)) (= 1 (count (:pairs g)))))
+          (let [m (-> g (lm/move [90 95]) (lm/move nil) lm/release)]
+            (check "drag moves only that side's point" (= [[30.0 40.0 90.0 95.0]] (:pairs m)))
+            (check "move after release does nothing" (= (:pairs m) (:pairs (lm/move m [1 1]))))))
+        ;; Right-click deletes the pair from either side.
+        (check "right-click on ann point deletes the pair" (empty? (:pairs (lm/press s :ann :right [31 41] 5))))
+        (check "right-click elsewhere does nothing" (= (:pairs s) (:pairs (lm/press s :ann :right [300 400] 5))))
+        (check "right-click on the pending half cancels it"
+               (nil? (:pending (-> s (lm/press :ann :left [200 200] 5) (lm/press :ann :right [201 201] 5)))))
+        (check "letterbox press does nothing" (= s (lm/press s :ann :left nil 5))))))
+
+  ;; Matrix and held-out error.
+  (let [pairs (mapv pair spread)]
+    (check "too few pairs: no matrix" (nil? (lm/matrix (subvec pairs 0 3))))
+    (check "collinear pairs: no matrix" (nil? (lm/matrix (mapv pair [[0 0] [10 10] [20 20] [30 30]]))))
+    (check "four pairs: no held-out error" (= [] (lm/held-out (subvec pairs 0 4))))
+    (let [errs (lm/held-out pairs)]
+      (check "one error per pair" (= 6 (count errs)))
+      (check "exact pairs: errors near zero" (every? (fn [e] (and e (near? e 0.0 0.01))) errs)))
+    ;; Move one FNN point of 16 40 px off: it has the worst held-out error.
+    ;; (With six pairs it may not: one bad pair bends every 5-pair fit.)
+    (let [pairs (mapv pair grid)
+          bad (assoc-in pairs [5 2] (+ 40 (get-in pairs [5 2])))
+          errs (lm/held-out bad)
+          s (lm/summary bad 35)]
+      (check "the moved pair has the largest error" (= 5 (:worst s)))
+      (check "its error is about the shift" (near? (nth errs 5) 40.0 15.0))
+      (check "the others stay under the gate" (every? (fn [e] (< e 35)) (concat (subvec errs 0 5) (subvec errs 6))))
+      (check "text names it and the gate" (re-find #"pair 6\): over the 35 px" (:text s))))
+    (check "good pairs are under the gate" (re-find #"under the 35 px" (:text (lm/summary pairs 35))))
+    (check "summary for three pairs" (re-find #"3 pairs; fusion needs 4" (:text (lm/summary (subvec pairs 0 3) 35))))
+    (check "summary for four" (re-find #"add one more" (:text (lm/summary (subvec pairs 0 4) 35)))))
+
+  (if (empty? @failures)
+    (println "landmark pairs pick, drag, delete and report held-out error")
+    (do (println "landmarks test FAILED:" (pr-str @failures))
+        (throw (ex-info "landmarks test failed" {:failures @failures})))))

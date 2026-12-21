@@ -24,6 +24,7 @@
  "shapes-test" {:ns cvlab.shapes-test :flavour :core :success "^shapes edit, hit-test, problems and drawing passed$"}
  "scene-file-test" {:ns cvlab.scene-file-test :flavour :core :success "^scene file saves, loads, validates and applies$"}
  "shape-tool-test" {:ns cvlab.shape-tool-test :flavour :core :success "^shape tool adds, grabs, drags and deletes points$"}
+ "landmarks-test" {:ns cvlab.landmarks-test :flavour :core :success "^landmark pairs pick, drag, delete and report held-out error$"}
  "scene-test" {:ns cvlab.scene-test :flavour :core :success "^scene format, fit and validation passed$"}
  "view-model-test" {:ns cvlab.view-model-test :flavour :core :success "^view model passed$"}
  "pipeline-test" {:ns cvlab.pipeline-test :flavour :core :success "^pipeline data, defmulti and release discipline passed$"}

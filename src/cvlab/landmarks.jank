@@ -1,0 +1,144 @@
+(ns cvlab.landmarks
+  "Landmark pairs between the ANN and FNN pictures, and how well they agree.
+
+   A pair is [ann-x ann-y fnn-x fnn-y] in frame pixels (see
+   docs/dual-camera-plan.md); fusion fits an ANN -> FNN homography to them.
+   Picking is a small state machine:
+
+     {:pairs [[ax ay fx fy] ...]
+      :pending nil | {:side :ann|:fnn :point [x y]}   ; one half clicked
+      :selected nil | {:index i :side s}              ; last touched point
+      :drag? bool}
+
+   Left-click on a side: grab a point of that side near the click, or add a
+   pending half; a click on the other side completes the pair. Right-click
+   deletes the pair (or pending half) under the pointer.
+
+   Held-out error: for each pair, fit the homography to all the others and
+   measure, in FNN pixels, how far its ANN point projects from its FNN point.
+   It needs five pairs (four to fit plus the one held out). The fit is least
+   squares, as fusion uses for scene pairs, so a bad pair raises errors
+   rather than being dropped quietly. It is an honest
+   estimate of matching error only if the pairs are spread over the area
+   where vehicles are matched."
+  (:require [cvlab.fusion :as fusion]
+            [cvlab.vision :as cv]))
+
+(def min-pairs 4)
+
+(defn start [pairs] {:pairs (vec pairs) :pending nil :selected nil :drag? false})
+
+(defn- side-point [pair side]
+  (let [[ax ay fx fy] pair] (if (= side :ann) [ax ay] [fx fy])))
+
+(defn- dist [[x1 y1] [x2 y2]]
+  (let [dx (- x1 x2) dy (- y1 y2)] (cpp/std.sqrt (cpp/cast cpp/double (+ (* dx dx) (* dy dy))))))
+
+(defn- round1 [v] (/ (double (int (+ 0.5 (* 10.0 v)))) 10.0))
+
+(defn hit
+  "Index of the pair whose point on side is nearest p within radius, or nil."
+  [pairs side p radius]
+  (let [hits (keep-indexed (fn [i pair] (let [d (dist p (side-point pair side))] (when (<= d radius) [d i]))) pairs)]
+    (when (seq hits) (second (first (sort hits))))))
+
+(defn- other [side] (if (= side :ann) :fnn :ann))
+
+(defn press
+  "Mouse press at image pixel p (nil over the letterbox) on side."
+  [state side button p radius]
+  (if (nil? p)
+    state
+    (let [p (mapv round1 p)
+          {:keys [pairs pending]} state
+          i (hit pairs side p radius)
+          on-pending? (and pending (= side (:side pending)) (<= (dist p (:point pending)) radius))]
+      (case button
+        :right (cond
+                 on-pending? (assoc state :pending nil :selected nil)
+                 i (assoc state :pairs (into (subvec pairs 0 i) (subvec pairs (inc i))) :selected nil)
+                 :else state)
+        :left (cond
+                i (assoc state :selected {:index i :side side} :drag? true)
+                (and pending (= side (other (:side pending))))
+                (let [[ax ay] (if (= side :ann) p (:point pending))
+                      [fx fy] (if (= side :fnn) p (:point pending))]
+                  (assoc state :pairs (conj pairs [ax ay fx fy]) :pending nil
+                         :selected {:index (count pairs) :side side}))
+                :else (assoc state :pending {:side side :point p} :selected nil))
+        state))))
+
+(defn move
+  "Drag the grabbed point to image pixel p (nil: stay)."
+  [state p]
+  (let [{:keys [drag? selected]} state]
+    (if (and drag? selected p)
+      (let [[x y] (mapv round1 p)
+            {:keys [index side]} selected]
+        (update-in state [:pairs index]
+                   (fn [[ax ay fx fy]] (if (= side :ann) [x y fx fy] [ax ay x y]))))
+      state)))
+
+(defn release [state] (assoc state :drag? false))
+
+(defn- triangle-area [[x1 y1] [x2 y2] [x3 y3]]
+  (/ (abs (- (* (- x2 x1) (- y3 y1)) (* (- x3 x1) (- y2 y1)))) 2.0))
+
+(defn spread?
+  "Whether the points span an area: some three of them make a triangle of at
+   least min-area square pixels. Four points on a line don't, and OpenCV
+   still returns a matrix for them."
+  [points min-area]
+  (let [ps (vec points) n (count ps)]
+    (boolean (some (fn [[i j k]] (>= (triangle-area (ps i) (ps j) (ps k)) min-area))
+                   (for [i (range n) j (range (inc i) n) k (range (inc j) n)] [i j k])))))
+
+(def min-triangle-px2
+  "Smallest triangle (square pixels) the points of each side must span."
+  100.0)
+
+(defn matrix
+  "The ANN -> FNN homography of pairs by least squares (every pair counts),
+   or nil with fewer than four pairs or points that don't span an area."
+  [pairs]
+  (when (and (>= (count pairs) min-pairs)
+             (spread? (map (fn [p] (side-point p :ann)) pairs) min-triangle-px2)
+             (spread? (map (fn [p] (side-point p :fnn)) pairs) min-triangle-px2))
+    (try (cv/homography pairs :least-squares) (catch :default _ nil))))
+
+(defn held-out
+  "Per pair, the FNN-pixel distance between its FNN point and its ANN point
+   projected by the homography of the other pairs; nil for a pair whose
+   others don't fit. Empty with fewer than five pairs."
+  [pairs]
+  (if (<= (count pairs) min-pairs)
+    []
+    (vec (for [i (range (count pairs))]
+           (let [others (into (subvec pairs 0 i) (subvec pairs (inc i)))
+                 [ax ay fx fy] (nth pairs i)]
+             (when-let [h (matrix others)]
+               (when-let [p (fusion/project h [ax ay])]
+                 (dist p [fx fy]))))))))
+
+(defn summary
+  "{:pairs n :fit? :errors [...] :max :median :worst index :text} for display.
+   gate-px is the distance fusion accepts between matched vehicles."
+  [pairs gate-px]
+  (let [n (count pairs)
+        fit? (some? (matrix pairs))
+        errors (held-out pairs)
+        known (sort (remove nil? errors))
+        worst (when (seq known) (apply max-key (fn [i] (or (nth errors i) -1.0)) (range n)))
+        mx (when (seq known) (last known))
+        median (when (seq known) (nth known (quot (count known) 2)))
+        fmt (fn [v] (str (/ (double (int (+ 0.5 (* 10.0 v)))) 10.0)))]
+    {:pairs n :fit? fit? :errors errors :max mx :median median :worst worst
+     :text (cond
+             (< n min-pairs) (str n " pairs; fusion needs " min-pairs " or more")
+             (not fit?) (str n " pairs, but they don't fit a homography (collinear or repeated?)")
+             (empty? known) (str n " pairs fit; add one more for a held-out error")
+             :else (str n " pairs. Held-out error median " (fmt median) " px, max " (fmt mx)
+                        " px (pair " (inc worst) ")"
+                        (if (< mx gate-px)
+                          (str ", under the " gate-px " px match gate.")
+                          (str ": over the " gate-px " px match gate; move or delete that pair."))))}))
