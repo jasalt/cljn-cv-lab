@@ -1,0 +1,79 @@
+(ns cvlab.labels-test
+  (:require [cvlab.labels :as labels] [cvlab.vision :as cv]))
+
+(defonce failures (atom []))
+(defn- check [label ok] (when-not ok (swap! failures conj label)) ok)
+
+(defn- thrown [f]
+  (try (f) nil (catch :default _ true)))
+
+(defn -main [& _]
+  (let [empty (labels/empty-labels "fnn.ts")
+        l (-> empty
+              (labels/add-event 3350 :car :negative)
+              (labels/add-event 3390 :bus :positive)
+              (labels/add-crowd 70 [880 260 400 300] 95 "right corner")
+              (labels/add-crowd 70 [0 400 300 300] 41))]
+    (check "ids are unique and increasing" (= [1 2] (mapv :id (:events l))) )
+    (check "crowd ids continue" (= [3 4] (mapv :id (:crowd l))))
+    (check "next-id" (= 5 (:next-id l)))
+    (check "note kept, absent note omitted" (and (= "right corner" (:note (first (:crowd l)))) (not (contains? (second (:crowd l)) :note))))
+    (check "at-frame" (= {:events [] :crowd [(first (:crowd l)) (second (:crowd l))]} (labels/at-frame l 70)))
+    (check "at-frame of an event" (= [(first (:events l))] (:events (labels/at-frame l 3350))))
+    (check "event-ms at 30 fps" (< (abs (- 111666.7 (labels/event-ms (first (:events l)) 30.0))) 0.1))
+    (check "nearest-event within range" (= 1 (:id (labels/nearest-event l 3360 15))))
+    (check "nearest-event out of range" (nil? (labels/nearest-event l 3000 15)))
+    (check "nearest-event on empty" (nil? (labels/nearest-event empty 1 15)))
+    (check "summary" (= {:events 2 :by-kind {[:car :negative] 1 [:bus :positive] 1} :crowd 2 :people 136} (labels/summary l)))
+    (check "input not modified" (= 1 (:next-id empty)))
+    ;; Edits.
+    (check "remove an event" (= [2] (mapv :id (:events (labels/remove-label l 1)))))
+    (check "remove a crowd label" (= [4] (mapv :id (:crowd (labels/remove-label l 3)))))
+    (check "ids are not reused after a removal"
+           (= 5 (:id (last (:events (labels/add-event (labels/remove-label l 2) 10 :car :positive))))))
+    (check "remove unknown id throws" (some? (thrown #(labels/remove-label l 99))))
+    (check "update-count" (= 100 (:count (first (:crowd (labels/update-count l 3 100))))))
+    (check "update-count on an event throws" (some? (thrown #(labels/update-count l 1 5))))
+    ;; Validation.
+    (check "unknown class" (some? (thrown #(labels/add-event empty 1 :tram :positive))))
+    (check "unknown direction" (some? (thrown #(labels/add-event empty 1 :car :left))))
+    (check "negative frame" (some? (thrown #(labels/add-event empty -1 :car :positive))))
+    (check "fractional frame" (some? (thrown #(labels/add-event empty 1.5 :car :positive))))
+    (check "zero-size box" (some? (thrown #(labels/add-crowd empty 1 [0 0 0 10] 3))))
+    (check "short box" (some? (thrown #(labels/add-crowd empty 1 [0 0 10] 3))))
+    (check "negative count" (some? (thrown #(labels/add-crowd empty 1 [0 0 10 10] -1))))
+    (check "zero people is a valid label" (nil? (thrown #(labels/add-crowd empty 1 [0 0 10 10] 0))))
+    ;; Files.
+    (let [video (str "target/labels-test-video.ts")
+          path (labels/path-for video)]
+      (spit path "") (cv/rename-file! path (str path ".old")) (cv/rename-file! (str path ".old") path)
+      (check "path-for" (= "target/labels-test-video.ts.labels.edn" path))
+      (spit path "")
+      (cv/rename-file! path (str path ".gone"))
+      (check "missing file loads as empty" (= (labels/empty-labels "labels-test-video.ts") (labels/load! video)))
+      (let [saved (-> (labels/empty-labels "labels-test-video.ts")
+                      (labels/add-event 12 :truck :negative)
+                      (labels/add-crowd 70 [1 2 3 4] 7 "a \"quoted\" note"))]
+        (check "save returns the path" (= path (labels/save! video saved)))
+        (check "no temporary file is left" (not (cv/file-exists? (str path ".tmp"))))
+        (check "round trip" (= saved (labels/load! video)))
+        (check "file with one label of each kind: header, events, crowd"
+               (= 3 (count (clojure.string/split-lines (slurp path)))))
+        (let [more (labels/add-event saved 99 :car :positive)]
+          (labels/save! video more)
+          (check "overwrite replaces" (= more (labels/load! video)))
+          (check "one label per line: 2 events + 1 crowd + header lines"
+                 (= 4 (count (clojure.string/split-lines (slurp path))))))
+        (spit path "{:version 1")
+        (check "unparseable file throws" (some? (thrown #(labels/load! video))))
+        (spit path "{:version 2 :video \"labels-test-video.ts\" :next-id 1 :events [] :crowd []}")
+        (check "wrong version throws" (some? (thrown #(labels/load! video))))
+        (spit path (pr-str (assoc saved :video "other.ts")))
+        (check "labels for another video throw" (some? (thrown #(labels/load! video))))
+        (spit path (pr-str (assoc saved :next-id 1)))
+        (check "next-id below existing ids throws" (some? (thrown #(labels/load! video))))))
+    (check "rename failure throws" (some? (thrown #(cv/rename-file! "target/no-such-file-xyz" "target/other-xyz")))))
+  (if (empty? @failures)
+    (println "labels data, validation and files passed")
+    (do (println "labels test FAILED:" (pr-str @failures))
+        (throw (ex-info "labels test failed" {:failures @failures})))))

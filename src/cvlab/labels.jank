@@ -1,0 +1,142 @@
+(ns cvlab.labels
+  "Ground-truth labels for one recording, as plain data, stored next to the
+   video as `<video>.labels.edn`.
+
+     {:version 1
+      :video \"fnn.ts\"            ; file name, for a sanity check on load
+      :next-id 3
+      :events [{:id 1 :frame 3350 :class :car :direction :negative}]
+      :crowd  [{:id 2 :frame 70 :box [880 260 400 300] :count 95}]}
+
+   Frames are 0-based indexes into the video (what `cv/seek!` takes), so a
+   label names exactly one decoded frame. :events are gate crossings, judged
+   by eye at the gate line; :crowd is `:count` people inside :box (image
+   pixels [x y width height]) on one frame. Every function returns new data;
+   nothing here touches a window or a video."
+  (:require [clojure.string :as str] [cvlab.vision :as cv]))
+
+(def classes #{:person :car :bus :truck :motorcycle :bicycle})
+(def directions #{:positive :negative})
+
+(defn- fail! [message data] (throw (ex-info (str "labels: " message) data)))
+
+(defn- frame! [frame]
+  (when-not (and (integer? frame) (>= frame 0)) (fail! "frame must be a non-negative integer" {:frame frame}))
+  frame)
+
+(defn empty-labels [video]
+  {:version 1 :video (str video) :next-id 1 :events [] :crowd []})
+
+(defn- add [labels k item]
+  (let [id (:next-id labels)]
+    (-> labels
+        (assoc :next-id (inc id))
+        (update k conj (assoc item :id id)))))
+
+(defn add-event
+  "A gate crossing at `frame` by a `class` going `direction`."
+  [labels frame class direction]
+  (frame! frame)
+  (when-not (classes class) (fail! "unknown class" {:class class :known classes}))
+  (when-not (directions direction) (fail! "unknown direction" {:direction direction :known directions}))
+  (add labels :events {:frame frame :class class :direction direction}))
+
+(defn add-crowd
+  "`count` people inside box [x y width height] (image pixels) on `frame`.
+   Optional :note."
+  ([labels frame box n] (add-crowd labels frame box n nil))
+  ([labels frame box n note]
+   (frame! frame)
+   (when-not (and (vector? box) (= 4 (count box)) (every? number? box)
+                  (pos? (box 2)) (pos? (box 3)) (>= (box 0) 0) (>= (box 1) 0))
+     (fail! "box must be [x y width height] with positive size, inside the image" {:box box}))
+   (when-not (and (integer? n) (>= n 0)) (fail! "count must be a non-negative integer" {:count n}))
+   (add labels :crowd (cond-> {:frame frame :box box :count n} note (assoc :note note)))))
+
+(defn remove-label
+  "Remove the event or crowd label with this id. Unknown ids throw, so a
+   stale click can't silently delete nothing."
+  [labels id]
+  (let [has? (fn [k] (some #(= id (:id %)) (get labels k)))
+        drop-id (fn [xs] (filterv #(not= id (:id %)) xs))]
+    (cond (has? :events) (update labels :events drop-id)
+          (has? :crowd) (update labels :crowd drop-id)
+          :else (fail! "no label with this id" {:id id}))))
+
+(defn update-count
+  "Change the count of crowd label `id`."
+  [labels id n]
+  (when-not (and (integer? n) (>= n 0)) (fail! "count must be a non-negative integer" {:count n}))
+  (when-not (some #(= id (:id %)) (:crowd labels)) (fail! "no crowd label with this id" {:id id}))
+  (update labels :crowd (fn [xs] (mapv #(if (= id (:id %)) (assoc % :count n) %) xs))))
+
+(defn at-frame
+  "Everything labelled on `frame`: {:events [...] :crowd [...]}."
+  [labels frame]
+  {:events (filterv #(= frame (:frame %)) (:events labels))
+   :crowd (filterv #(= frame (:frame %)) (:crowd labels))})
+
+(defn event-ms
+  "Media time in ms of an event for a video with this frame rate."
+  [{:keys [frame]} fps]
+  (* 1000.0 (/ frame fps)))
+
+(defn nearest-event
+  "The event whose frame is closest to `frame` within `within` frames, or nil."
+  [labels frame within]
+  (let [best (first (sort-by #(abs (- frame (:frame %))) (:events labels)))]
+    (when (and best (<= (abs (- frame (:frame best))) within)) best)))
+
+(defn summary
+  "Counts for display: events by [class direction], and crowd labels."
+  [labels]
+  {:events (count (:events labels))
+   :by-kind (frequencies (map (juxt :class :direction) (:events labels)))
+   :crowd (count (:crowd labels))
+   :people (reduce + 0 (map :count (:crowd labels)))})
+
+;; ---- files -----------------------------------------------------------------
+
+(defn path-for
+  "Where the labels of a recording live."
+  [video-path]
+  (str video-path ".labels.edn"))
+
+(defn- valid? [labels]
+  (and (map? labels) (= 1 (:version labels)) (integer? (:next-id labels))
+       (vector? (:events labels)) (vector? (:crowd labels))
+       (every? :id (concat (:events labels) (:crowd labels)))
+       (> (:next-id labels) (reduce max 0 (map :id (concat (:events labels) (:crowd labels)))))))
+
+(defn load!
+  "Labels of video at `video-path`: an empty set when no file exists. Throws
+   for a file that doesn't parse or doesn't look like labels, or that was
+   written for a different video file name."
+  [video-path]
+  (let [path (path-for video-path)
+        full (str video-path)
+        slash (str/last-index-of full "/")
+        name (if slash (subs full (inc slash)) full)]
+    (if-not (cv/file-exists? path)
+      (empty-labels name)
+      (let [labels (try (read-string (slurp path))
+                        (catch :default _
+                          (fail! "label file does not parse" {:path path})))]
+        (when-not (valid? labels) (fail! "label file is not a version 1 label set" {:path path}))
+        (when (not= name (:video labels))
+          (fail! "label file is for another video" {:path path :video (:video labels) :expected name}))
+        labels))))
+
+(defn save!
+  "Write labels next to the video: to a temporary file first, then renamed
+   over the old one, so a crash can't leave half a file. Returns the path."
+  [video-path labels]
+  (let [path (path-for video-path)
+        tmp (str path ".tmp")]
+    ;; One label per line, so diffs and hand edits stay readable.
+    (spit tmp (str "{:version " (:version labels) " :video " (pr-str (:video labels))
+                   " :next-id " (:next-id labels) "\n"
+                   " :events [" (str/join "\n          " (map pr-str (:events labels))) "]\n"
+                   " :crowd [" (str/join "\n         " (map pr-str (:crowd labels))) "]}\n"))
+    (cv/rename-file! tmp path)
+    path))
