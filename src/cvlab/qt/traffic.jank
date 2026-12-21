@@ -17,6 +17,9 @@
 
 (defonce analysis (atom #{}))
 
+;; Playout delay for live feeds, ms (see cvlab.playout); both cameras.
+(defonce buffer-ms (atom 0))
+
 (defn- draw [ctx config-atom w h]
   (let [config @config-atom
         overlay? (contains? @analysis :overlay)
@@ -37,7 +40,7 @@
   (let [config @config-atom
         column (qt/make :QWidget {:layout :vbox :stretch 1} parent)
         history (atom {})
-        ctx (engine/make {:timestamps? true :retry (:retry config {})
+        ctx (engine/make {:timestamps? true :retry (:retry config {}) :buffer-ms buffer-ms
                           :make-process #(traffic/processor camera config-atom history % analysis)})
         title (name camera)
         _ (qt/make :QLabel {:text title} column)
@@ -69,9 +72,9 @@
                        (canvas/update! view)
                        (let [s @(:state ctx) result @(:current ctx)]
                          (qt/set! label :text
-                           (or (:error s) (str (format "shown {:.1f} fps · source {:.1f} fps, max gap {:.0f} ms · process {:.0f} ms"
+                           (or (:error s) (str (format "shown {:.1f} fps · source {:.1f} fps, max gap {:.0f} ms · buffered {} · process {:.0f} ms"
                                                        (double (:fps s)) (double (or (:src-fps s) 0)) (double (or (:src-gap-ms s) 0))
-                                                       (double (:proc-ms s)))
+                                                       (or (:buffered s) 0) (double (:proc-ms s)))
                                                (when-let [t (seq (:timings result))]
                                                  (str " (" (str/join ", " (for [[k ms] (sort-by key t)] (format "{} {:.0f}" (name k) (double ms)))) ")"))
                                                "  Now " (pr-str (:now (:stats result)))
@@ -106,9 +109,11 @@
 (defn ui
   "opts: :scene-path, where the Scene page saves and where an earlier scene is
    loaded from (without it the page can't save); :analysis, the set of
-   `analysis-steps` switched on at start (default none)."
+   `analysis-steps` switched on at start (default none); :buffer-ms, the
+   playout delay at start (default 0)."
   [config-in contexts & [{:keys [scene-path] :as opts}]]
   (reset! analysis (set (:analysis opts #{})))
+  (reset! buffer-ms (long (:buffer-ms opts 0)))
   (let [config (scene-file/apply-to-config config-in (when scene-path (scene-file/load! scene-path)))
         atoms (into {} (map (fn [camera] [camera (atom (get config camera))]) [:fnn :ann]))
         ;; What fusion reads each pass; the Pairs page replaces it.
@@ -124,6 +129,11 @@
                               [k (qt/make :QCheckBox {:text text :object-name (str "analysis-" (name k))
                                                       :checked (contains? @analysis k)} diagnostics)]))
         _ (qt/make :QWidget {:stretch 1} diagnostics)
+        _ (qt/make :QLabel {:text "Buffer:"} diagnostics)
+        buffer-box (qt/make :QSpinBox {:object-name "buffer-ms" :minimum 0 :maximum engine/max-buffer-ms
+                                       :single-step 250 :suffix " ms" :value @buffer-ms
+                                       :tool-tip "Delay live feeds by this much and play frames evenly by stream time. YouTube live arrives in about 2 s bursts; 0 shows frames as they arrive."}
+                            diagnostics)
         status (qt/make :QLabel {:text "Local counts only"} live)
         label-status (qt/make :QLabel {:object-name "label-status"} live)
         ;; Once there is a matrix; it then follows fusion-settings.
@@ -150,6 +160,7 @@
     (qt/on-event! win :close (fn [_] (doseq [w (vals @labelers)] ((:close! w))) nil))
     (doseq [camera [:fnn :ann]] (swap! contexts assoc camera (pane! row camera (get atoms camera) open-label!)))
     (start-fusion!)
+    (qt/on! buffer-box :value-changed (fn [v] (reset! buffer-ms (long v))))
     (doseq [[k box] step-boxes]
       (qt/on! box :toggled
               (fn [on?]
