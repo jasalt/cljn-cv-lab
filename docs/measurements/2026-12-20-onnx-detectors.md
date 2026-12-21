@@ -136,7 +136,7 @@ Same recording (`live-20261221-0910`), 120 frames one second apart. Person count
 | ANN | 6–13 | 12–32 | 14–49 | 27–70 |
 | FNN | 2–6 | 1–11 | 29–73 | 48–138 |
 
-Tiling finds many more people (FNN frame 91: 3 → 66), and the overlay shows boxes on real pedestrians on the right-hand crowd, but also some on shop fronts and misses in the dense corners. It costs 6–12 inferences per frame (12 at 4×3 on the Neural Engine would be roughly 0.1 s per frame at 960), so it is slow, not ruled out.
+Tiling finds many more people (FNN frame 91: 3 → 66), and the overlay shows boxes on real pedestrians on the right-hand crowd, but also some on shop fronts and misses in the dense corners. It costs 6–12 inferences per frame (12 tiles at 4×3 would be about 12 × 24 ms ≈ 0.3 s per frame on the Neural Engine, an estimate from the per-call time, not a measurement), so it is slow, not ruled out.
 
 **VisDrone YOLOv8s** (`mshamrai/yolov8s-visdrone`, openrail, 22 MB; trained on drone views, classes pedestrian and people mapped to `:person` with `cv/visdrone-classes`). Exported with Ultralytics `format="coreml", half=True, nms=False`, and it runs in the existing native loader unchanged.
 
