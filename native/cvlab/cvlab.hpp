@@ -30,6 +30,13 @@ namespace cvlab
   // Next frame as a new Mat (8-bit, BGR or gray).
   cv::Mat grab_mat(long long id);
   double position_ms(long long id); // owner only, after grab; negative if unavailable
+  // Random access on files; frame_count, source_fps and next_frame are -1 for
+  // live sources. seek_frame throws for them, and outside 0..count-1. The
+  // next grab returns frame n.
+  long long frame_count(long long id);
+  double source_fps(long long id);
+  long long next_frame(long long id);
+  void seek_frame(long long id, long long n);
   std::vector<double> homography(std::vector<double> const &pairs);
   double reference_drift(cv::Mat const &frame, std::string const &path);
   // Ops never modify their input; each returns a new Mat.

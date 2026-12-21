@@ -95,6 +95,35 @@
           sizes (mapv (fn [_] (let [f (cv/grab src)] (try (cv/size f) (finally (cv/release! f))))) (range 7))]
       (check "file frames (loops past end)" (every? #{{:width 160 :height 120}} sizes))
       (cv/close! src)))
+  ;; Random access on the same file: 5 frames at 10 fps.
+  (let [path "target/spike-test.avi"
+        src (cv/open! {:kind :file :path path})
+        signature (fn [m] (mapv (fn [[x y]] (cv/pixel m x y)) (for [x (range 4 160 12) y (range 4 120 12)] [x y])))
+        grab-sig (fn [] (let [m (cv/grab src)] (try (signature m) (finally (cv/release! m)))))
+        thrown (fn [f] (try (f) nil (catch cpp/jank.runtime.object_ref e (ex-data e))))]
+    (check "frame-count" (= 5 (cv/frame-count src)))
+    (check "fps" (< (abs (- 10.0 (cv/fps src))) 0.01))
+    (check "next-frame starts at 0" (= 0 (cv/next-frame src)))
+    (let [sequential (vec (repeatedly 5 grab-sig))]
+      (check "frames differ, so the comparison is not vacuous" (not= (sequential 0) (sequential 3)))
+      (check "next-frame after 5 reads" (= 5 (cv/next-frame src)))
+      (cv/seek! src 3)
+      (check "next-frame after seek" (= 3 (cv/next-frame src)))
+      (check "seek forward matches sequential frame 3" (= (sequential 3) (grab-sig)))
+      (cv/seek! src 0)
+      (check "seek back matches sequential frame 0" (= (sequential 0) (grab-sig)))
+      (check "seek to last frame" (= (sequential 4) (do (cv/seek! src 4) (grab-sig))))
+      (check "seek to the same frame twice" (= (sequential 2) (do (cv/seek! src 2) (cv/seek! src 2) (grab-sig)))))
+    (check "seek past the end -> ex-info" (= :cv (:phase (thrown #(cv/seek! src 5)))))
+    (check "negative seek -> ex-info" (= :cv (:phase (thrown #(cv/seek! src -1)))))
+    (cv/close! src)
+    (let [live (cv/open! {:kind :pattern :width 64 :height 64})]
+      (check "live source has no frame-count" (nil? (cv/frame-count live)))
+      (check "live source has no fps" (nil? (cv/fps live)))
+      (check "live source has no next-frame" (nil? (cv/next-frame live)))
+      (check "seek on a live source -> ex-info" (= :cv (:phase (thrown #(cv/seek! live 0)))))
+      (cv/close! live))
+    (check "unknown source seek -> ex-info" (= :cv (:phase (thrown #(cv/seek! 999 0))))))
   (check "all handles released" (= 0 (+ (cv/live-count) (r/live-count))))
   (if (empty? @failures)
     (println "spike opencv ops, sources and errors passed")

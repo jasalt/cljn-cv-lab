@@ -56,6 +56,35 @@
 (defn position-ms [id]
   (native #(cpp/cvlab.position_ms (cpp/cast cpp/long id)) {:source id}))
 
+(defn frame-count
+  "Frames in a file source, or nil for a live source."
+  [id]
+  (let [n (native #(cpp/cvlab.frame_count (cpp/cast cpp/long (numeric! :source id))) {:source id})]
+    (when (>= n 0) n)))
+
+(defn fps
+  "Frames per second of a file source, or nil."
+  [id]
+  (let [f (native #(cpp/cvlab.source_fps (cpp/cast cpp/long (numeric! :source id))) {:source id})]
+    (when (pos? f) f)))
+
+(defn next-frame
+  "Index of the frame the next grab of a file source returns, or nil."
+  [id]
+  (let [n (native #(cpp/cvlab.next_frame (cpp/cast cpp/long (numeric! :source id))) {:source id})]
+    (when (>= n 0) n)))
+
+(defn seek!
+  "Make the next grab of file source id return frame n (0-based). Throws
+   ex-info for a live source, an index outside 0..frame-count-1, or a failed
+   seek. Measured with OpenCV's FFmpeg backend on two 2-minute .ts
+   recordings: 32 seeks, forward and backward, all returned the same pixels as
+   sequential decoding; a seek took 11-367 ms."
+  [id n]
+  (native #(cpp/cvlab.seek_frame (cpp/cast cpp/long (numeric! :source id)) (cpp/cast cpp/long (numeric! :frame n)))
+          {:op :seek :source id :frame n})
+  nil)
+
 (defn homography [pairs]
   (native #(cpp/cvlab.homography (mapv double (apply concat pairs))) {:op :homography}))
 

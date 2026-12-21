@@ -72,6 +72,11 @@ namespace cvlab
     {
       virtual ~source() = default;
       virtual double position() { return -1; }
+      // Random access, for sources with a known length (files). -1 / false otherwise.
+      virtual long long frame_count() { return -1; }
+      virtual double fps() { return -1; }
+      virtual long long next_frame() { return -1; } // index the next read returns
+      virtual bool seek(long long) { return false; }
       // False when no frame is available.
       virtual bool read(cv::Mat &out) = 0;
       std::mutex m; // one reader at a time per source
@@ -131,6 +136,18 @@ namespace cvlab
       cv::VideoCapture cap;
       bool loop;
       double position() override { return cap.get(cv::CAP_PROP_POS_MSEC); }
+      long long frame_count() override
+      {
+        double const n{ cap.get(cv::CAP_PROP_FRAME_COUNT) };
+        return n > 0 ? static_cast<long long>(n) : -1;
+      }
+      double fps() override
+      {
+        double const f{ cap.get(cv::CAP_PROP_FPS) };
+        return f > 0 ? f : -1;
+      }
+      long long next_frame() override { return static_cast<long long>(cap.get(cv::CAP_PROP_POS_FRAMES)); }
+      bool seek(long long n) override { return cap.set(cv::CAP_PROP_POS_FRAMES, static_cast<double>(n)); }
       capture_source(cv::VideoCapture c, bool loop) : cap{ std::move(c) }, loop{ loop } {}
       bool read(cv::Mat &out) override
       {
@@ -440,6 +457,46 @@ namespace cvlab
     auto s = find(id);
     std::lock_guard l{ s->m };
     return s->position();
+  }
+
+  long long frame_count(long long id)
+  {
+    auto const s{ find(id) };
+    std::lock_guard l{ s->m };
+    return s->frame_count();
+  }
+
+  double source_fps(long long id)
+  {
+    auto const s{ find(id) };
+    std::lock_guard l{ s->m };
+    return s->fps();
+  }
+
+  long long next_frame(long long id)
+  {
+    auto const s{ find(id) };
+    std::lock_guard l{ s->m };
+    return s->next_frame();
+  }
+
+  void seek_frame(long long id, long long n)
+  {
+    auto const s{ find(id) };
+    std::lock_guard l{ s->m };
+    long long const count{ s->frame_count() };
+    if(count < 0)
+    {
+      throw std::runtime_error{ "cvlab: source " + std::to_string(id) + " can't seek" };
+    }
+    if(n < 0 || n >= count)
+    {
+      throw std::runtime_error{ "cvlab: frame " + std::to_string(n) + " is outside 0.." + std::to_string(count - 1) };
+    }
+    if(!s->seek(n))
+    {
+      throw std::runtime_error{ "cvlab: seek to frame " + std::to_string(n) + " failed" };
+    }
   }
 
   std::vector<double> homography(std::vector<double> const &pairs)
