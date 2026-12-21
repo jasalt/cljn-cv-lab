@@ -160,3 +160,20 @@ Not yet done: labeled pedestrian counts (so I cannot give an error rate), rain, 
 
 The 855 + 309 person crossings on FNN are not counts of people: a track that jumps between neighbours in a crowd crosses the gate repeatedly. Person gate counts need either a vehicle-only tracker with a separate crowd density per zone, or a tracker that handles hundreds of objects, and a labeled check.
 
+### Tracker with hundreds of objects (`4p9`)
+
+`bb run tracker-bench traffic.edn fnn out.edn` replays recorded observations through `traffic/advance` alone (the 1240-frame FNN VisDrone file, 223 objects per frame, up to 429).
+
+| Tracker | `advance` total | per frame p50 / p95 / max |
+|---|---:|---:|
+| before: every object against every track, sorted | 158 s | 56 / 319 / 493 ms |
+| grid of track discs, cell 0.05 | 21.0 s | 7.8 / 111 / 154 ms |
+| grid, cell 0.2 (kept) | 11.7 s | 4.3 / 11.6 / 138 ms |
+
+- **Same result.** With the old tie rule fixed to "lower id", the old and new trackers had identical track ids, centres and times on all 1240 frames (checked frame by frame in a throwaway diff). Before that, two objects with exactly equal distances went to whichever the sort returned first; the totals shifted from 855/309 to 896/327 person crossings only because of that tie rule. It is a behaviour change for ties, and `traffic-test` now pins it.
+- **Cell size.** A bigger cell wins because building the grid costs more than scanning a few extra candidates: at 0.05 a track lands in about 4 cells (10 171 entries for 488 tracks); at 0.2, in about 3 (1 513 entries). I tried 0.05, 0.1 and 0.2 only.
+- **Still slow once in a while.** The max frame stays at about 140 ms. I did not find out why; a likely suspect is a frame where many tracks expire at once, not measured.
+- **Whole processor** (`bb run processor-bench`, detector plus tracker plus record file, per quarter of 1200 frames, FNN VisDrone @ne): 29 / 42 / 40 / 30 ms per frame, against 33 / 56 / 54 / 38 ms before the grid. Writing the record file adds about 1 ms. Detection is 19 ms of that, so the rest (decode, `prepare`, tracker, shapes) is now 10–23 ms.
+- **Replay speed.** FNN with VisDrone dropped from 419 s to 77 s (ANN in parallel: 46 s), against 39 s with YOLO11s. The 1240 processed frames span 124 s of video (stride 3 of a 30 fps feed, 10 processed frames per second), so 77 s is about 16 processed frames per second, faster than real time at that rate. That includes decoding every frame, and it is not a live measurement.
+- The person crossing counts (896 / 327) are still not people counts: tracks jump between neighbours in a crowd.
+
