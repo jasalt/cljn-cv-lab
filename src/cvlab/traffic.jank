@@ -19,7 +19,7 @@
 (defn distance [[x y] [a b]]
   (let [dx (- x a) dy (- y b)] (cpp/std.sqrt (cpp/cast cpp/double (+ (* dx dx) (* dy dy))))))
 
-(def ^:private cell-size 0.05)
+(def ^:private cell-size 0.2)
 
 ;; Truncation toward zero merges the cells around 0, which only adds
 ;; candidates. It never separates two points: the function never decreases.
