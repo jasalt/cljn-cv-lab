@@ -56,6 +56,15 @@
 (defn position-ms [id]
   (native #(cpp/cvlab.position_ms (cpp/cast cpp/long id)) {:source id}))
 
+(defn file-exists? [path]
+  (native #(cpp/cvlab.file_exists (str path)) {:op :file-exists :path path}))
+
+(defn rename-file!
+  "Move `from` over `to` (atomic on one filesystem). Throws ex-info on failure."
+  [from to]
+  (native #(cpp/cvlab.rename_file (str from) (str to)) {:op :rename :from from :to to})
+  nil)
+
 (defn frame-count
   "Frames in a file source, or nil for a live source."
   [id]

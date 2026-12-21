@@ -33,6 +33,9 @@ namespace cvlab
   // Random access on files; frame_count, source_fps and next_frame are -1 for
   // live sources. seek_frame throws for them, and outside 0..count-1. The
   // next grab returns frame n.
+  bool file_exists(std::string const &path);
+  // Atomic replace on one filesystem; throws on failure.
+  void rename_file(std::string const &from, std::string const &to);
   long long frame_count(long long id);
   double source_fps(long long id);
   long long next_frame(long long id);

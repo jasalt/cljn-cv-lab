@@ -459,6 +459,22 @@ namespace cvlab
     return s->position();
   }
 
+  bool file_exists(std::string const &path)
+  {
+    std::error_code ec;
+    return std::filesystem::exists(path, ec);
+  }
+
+  void rename_file(std::string const &from, std::string const &to)
+  {
+    std::error_code ec;
+    std::filesystem::rename(from, to, ec);
+    if(ec)
+    {
+      throw std::runtime_error{ "cvlab: can't rename " + from + " to " + to + ": " + ec.message() };
+    }
+  }
+
   long long frame_count(long long id)
   {
     auto const s{ find(id) };
