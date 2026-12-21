@@ -46,6 +46,24 @@
     (spit path "{:version 1 :fnn {:colour 1}}")
     (check "load: unknown key" (re-find #"unknown key" (str (thrown #(sf/load! path)))))
 
+    ;; Pairs and offset.
+    (let [pairs [[10 20 30 40] [50.5 60 70 80]]]
+      (sf/save! path {:fnn fnn :pairs pairs :offset-ms 21500})
+      (check "pairs and offset round trip" (= {:version 1 :fnn fnn :pairs pairs :offset-ms 21500} (sf/load! path)))
+      (check "top-level keys after the cameras"
+             (let [lines (clojure.string/split-lines (slurp path))]
+               (and (= 4 (count lines)) (clojure.string/starts-with? (nth lines 2) " :offset-ms 21500")
+                    (clojure.string/starts-with? (nth lines 3) " :pairs "))))
+      (sf/save! path {:fnn fnn :pairs [] :offset-ms nil})
+      (check "empty pairs and nil offset are kept" (= {:version 1 :fnn fnn :pairs [] :offset-ms nil} (sf/load! path)))
+      (let [before (slurp path)]
+        (check "save refuses a three-number pair" (re-find #":pairs must" (str (thrown #(sf/save! path {:pairs [[1 2 3]]})))))
+        (check "save refuses a negative pixel" (re-find #":pairs must" (str (thrown #(sf/save! path {:pairs [[1 2 3 -4]]})))))
+        (check "save refuses a fractional offset" (re-find #"offset-ms" (str (thrown #(sf/save! path {:offset-ms 1.5})))))
+        (check "refused pairs leave the file alone" (= before (slurp path)))))
+    (spit path "{:version 1 :pairs [[1 2 3 \"x\"]]}")
+    (check "load: bad pairs" (re-find #":pairs must" (str (thrown #(sf/load! path)))))
+
     ;; apply-to-config
     (let [config {:offset-ms 20000
                   :fnn {:source :a :gate [[0 0] [1 1]] :zone [[0 0] [1 0] [1 1]] :masks [tri tri]}
@@ -57,7 +75,13 @@
       (check "unlisted camera is unchanged" (= (:ann config) (:ann out)))
       (check "top-level keys stay" (= 20000 (:offset-ms out)))
       (check "nil scene changes nothing" (= config (sf/apply-to-config config nil)))
-      (check "a camera the config lacks is ignored" (= config (sf/apply-to-config config {:version 1 :nope {:zone tri}}))))
+      (check "a camera the config lacks is ignored" (= config (sf/apply-to-config config {:version 1 :nope {:zone tri}})))
+      (check "absent pairs/offset keep the config's" (= 20000 (:offset-ms (sf/apply-to-config (assoc config :pairs [[1 1 1 1]]) {:version 1}))))
+      (let [c (assoc config :pairs [[1 1 1 1]])]
+        (check "scene pairs replace" (= [[2 2 2 2]] (:pairs (sf/apply-to-config c {:version 1 :pairs [[2 2 2 2]]}))))
+        (check "empty scene pairs remove" (not (contains? (sf/apply-to-config c {:version 1 :pairs []}) :pairs)))
+        (check "scene offset replaces" (= 5 (:offset-ms (sf/apply-to-config c {:version 1 :offset-ms 5}))))
+        (check "nil scene offset means automatic" (not (contains? (sf/apply-to-config c {:version 1 :offset-ms nil}) :offset-ms)))))
 
     (when (cv/file-exists? path) (cv/rename-file! path (str path ".done"))))
   (if (empty? @failures)

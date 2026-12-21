@@ -4,7 +4,13 @@
 
      {:version 1
       :fnn {:gate [[x y] [x y]] :zone [[x y] ...] :masks [[[x y] ...] ...]}
-      :ann {...}}
+      :ann {...}
+      :pairs [[ann-x ann-y fnn-x fnn-y] ...]   ; landmark pairs, frame pixels
+      :offset-ms 20000}                       ; ANN delay; nil: estimate it
+
+   :pairs and :offset-ms replace the config's when present (an empty :pairs
+   removes them, a nil :offset-ms switches to the automatic estimate) and
+   leave it alone when absent.
 
    A camera listed in the scene file takes its :gate, :zone and :masks from
    it, whatever the config says (a shape missing from the file is removed).
@@ -30,10 +36,22 @@
   (when-let [ps (seq (shapes/problems s))]
     (fail! (str "unusable shapes for " (name camera) ": " (str/join "; " ps)) {:path path :camera camera :problems (vec ps)})))
 
+(defn- finite? [x] (and (number? x) (not (NaN? x)) (not (infinite? x))))
+
+(def top-keys #{:version :pairs :offset-ms})
+
+(defn- check-pairs! [pairs path]
+  (when-not (and (vector? pairs)
+                 (every? (fn [p] (and (vector? p) (= 4 (count p)) (every? (fn [v] (and (number? v) (finite? v) (>= v 0))) p))) pairs))
+    (fail! ":pairs must be [[ann-x ann-y fnn-x fnn-y] ...] in non-negative pixels" {:path path})))
+
 (defn- check! [scene path]
   (when-not (and (map? scene) (= 1 (:version scene)))
     (fail! "not a version 1 scene file" {:path path}))
-  (doseq [[camera s] (dissoc scene :version)]
+  (when (contains? scene :pairs) (check-pairs! (:pairs scene) path))
+  (when-let [ms (:offset-ms scene)]
+    (when-not (int? ms) (fail! ":offset-ms must be whole milliseconds or nil" {:path path :offset-ms ms})))
+  (doseq [[camera s] (apply dissoc scene top-keys)]
     (check-camera! camera s path))
   scene)
 
@@ -47,26 +65,32 @@
       (check! scene path))))
 
 (defn save!
-  "Write the scene (camera -> shapes) to path, through a temporary file and a
-   rename. Throws, writing nothing, for unusable shapes. Returns path."
+  "Write the scene to path, through a temporary file and a rename: camera ->
+   shapes, plus :pairs and :offset-ms when given. Throws, writing nothing,
+   for unusable shapes or pairs. Returns path."
   [path cameras]
-  (let [scene (into {:version 1}
+  (let [scene (into (merge {:version 1} (select-keys cameras [:pairs :offset-ms]))
                     (map (fn [[camera s]] [camera (shapes/from-config s)]))
-                    cameras)]
+                    (apply dissoc cameras top-keys))]
     (check! scene path)
-    (let [tmp (str path ".tmp")]
-      (spit tmp (str "{:version 1\n"
-                     (str/join "\n" (for [[camera s] (sort-by key (dissoc scene :version))]
-                                      (str " " (pr-str camera) " " (pr-str s))))
-                     "}\n"))
+    (let [tmp (str path ".tmp")
+          top (for [k [:offset-ms :pairs] :when (contains? scene k)]
+                (str " " (pr-str k) " " (pr-str (get scene k))))
+          cams (for [[camera s] (sort-by key (apply dissoc scene top-keys))]
+                 (str " " (pr-str camera) " " (pr-str s)))]
+      (spit tmp (str "{:version 1\n" (str/join "\n" (concat cams top)) "}\n"))
       (cv/rename-file! tmp path)
       path)))
 
 (defn apply-to-config
-  "config with each camera of scene given the scene's shapes. nil scene: config."
+  "config with each camera of scene given the scene's shapes, and the scene's
+   :pairs and :offset-ms. nil scene: config."
   [config scene]
-  (reduce (fn [config [camera s]]
-            (if (contains? config camera)
-              (update config camera (fn [c] (merge (apply dissoc c shapes/keys-of-interest) s)))
-              config))
-          config (dissoc scene :version)))
+  (let [config (cond-> config
+                 (contains? scene :pairs) (as-> c (if (seq (:pairs scene)) (assoc c :pairs (:pairs scene)) (dissoc c :pairs)))
+                 (contains? scene :offset-ms) (as-> c (if (some? (:offset-ms scene)) (assoc c :offset-ms (:offset-ms scene)) (dissoc c :offset-ms))))]
+    (reduce (fn [config [camera s]]
+              (if (contains? config camera)
+                (update config camera (fn [c] (merge (apply dissoc c shapes/keys-of-interest) s)))
+                config))
+            config (apply dissoc scene top-keys))))
