@@ -21,34 +21,40 @@
 (def default-buffer-ms 4000)
 (defonce buffer-ms (atom default-buffer-ms))
 
-(defn- draw [ctx config-atom w h]
+(defn- draw [ctx camera config-atom w h]
   (let [config @config-atom
         overlay? (contains? @analysis :overlay)
         current @(:current ctx) obs (:observation current)
         {:keys [width height]} (:size obs)
-        cmds (vm/frame-scene @(:state ctx) (if overlay? current (some-> current (assoc :shapes []))) w h)]
-    (if (or (not obs) (not overlay?)) cmds
+        cmds (vm/frame-scene @(:state ctx) (if overlay? current (some-> current (assoc :shapes []))) w h)
+        ;; Which feed this is: the controls are in the right-hand panel.
+        name-tag [:text "#ffffff" 14 [8 20] (str/upper-case (name camera))]]
+    (if (or (not obs) (not overlay?)) (conj cmds name-tag)
       (let [{:keys [scale x y]} (scene/fit width height w h)
             line (fn [color points]
                    [:polyline color 2 (mapv (fn [[u v]] [(+ x (* scale width u)) (+ y (* scale height v))]) points)])]
-        (into cmds (concat (when (:gate config) [(line "#ffcc00" (:gate config))])
-                           (for [poly (cons (:zone config) (:masks config)) :when (seq poly)]
-                             (line "#b388ff" (conj poly (first poly))))
-                           (for [o (:objects obs) :when (> (count (:trail o)) 1)]
-                             (line "#00e5ff" (:trail o)))))))))
+        (conj (into cmds (concat (when (:gate config) [(line "#ffcc00" (:gate config))])
+                                 (for [poly (cons (:zone config) (:masks config)) :when (seq poly)]
+                                   (line "#b388ff" (conj poly (first poly))))
+                                 (for [o (:objects obs) :when (> (count (:trail o)) 1)]
+                                   (line "#00e5ff" (:trail o)))))
+              name-tag)))))
 
-(defn- pane! [parent camera config-atom on-label]
+(defn- pane!
+  "The feed's canvas goes in `left` (the column of monitors), its controls and
+   readout in a group in `right`."
+  [left right camera config-atom on-label]
   (let [config @config-atom
-        column (qt/make :QWidget {:layout :vbox :stretch 1} parent)
+        column (qt/make :QGroupBox {:title (str/upper-case (name camera)) :layout :vbox} right)
         history (atom {})
         ctx (engine/make {:timestamps? true :retry (:retry config {}) :buffer-ms buffer-ms
                           :make-process #(traffic/processor camera config-atom history % analysis)})
         title (name camera)
-        ;; The title is also the input's switch: unticked stops the source.
-        input (qt/make :QCheckBox {:text title :checked true :object-name (str "input-" title)
+        view (canvas/make (fn [_ w h] (draw ctx camera config-atom w h))
+                          {:object-name title :minimum-size {:width 320 :height 180} :stretch 1} left)
+        ;; The input's switch: unticked stops the source.
+        input (qt/make :QCheckBox {:text "Input on" :checked true :object-name (str "input-" title)
                                    :tool-tip "Stop or start this video input"} column)
-        view (canvas/make (fn [_ w h] (draw ctx config-atom w h))
-                          {:object-name title :minimum-size {:width 320 :height 240} :stretch 1} column)
         label (qt/make :QLabel {:word-wrap true} column)
         retry (qt/make :QPushButton {:text "Reconnect"} column)
         label-button (qt/make :QPushButton {:text "Label recording..." :object-name (str "label-" title)
@@ -138,23 +144,28 @@
         ;; What fusion reads each pass; the Pairs page replaces it.
         ;; Least squares, as the Pairs page's held-out error assumes.
         fusion-settings (atom {:config config :matrix (landmarks/matrix (vec (:pairs config)))})
-        win (qt/make :QWidget {:window-title "Shibuya traffic" :layout :vbox})
-        ;; The live page is parentless until the switcher adopts it.
-        live (qt/make :QWidget {:layout :vbox :object-name "live-page"})
-        row (qt/make :QWidget {:layout :hbox :stretch 1} live)
-        diagnostics (qt/make :QWidget {:layout [:hbox {:margins 0}] :object-name "diagnostics"} live)
-        _ (qt/make :QLabel {:text "Analysis:" :tool-tip "Switch steps on one at a time and watch the fps line under each feed"} diagnostics)
+        ;; The pages are chosen in the View menu, so no bar takes height from the monitors.
+        central (qt/make :QWidget {:layout [:vbox {:margins 0}] :object-name "central"})
+        win (tabs/main-window! "Shibuya traffic" central)
+        ;; Live page: the monitors, one above the other, on the left; every
+        ;; control and readout in the panel on the right.
+        live (qt/make :QWidget {:layout [:hbox {:margins 4 :spacing 6}] :object-name "live-page"})
+        monitors (qt/make :QWidget {:layout [:vbox {:margins 0 :spacing 4}] :stretch 1 :object-name "monitors"} live)
+        panel (qt/make :QWidget {:layout [:vbox {:margins 0 :spacing 6}] :object-name "panel"
+                                 :minimum-width 400 :maximum-width 520} live)
+        global (qt/make :QGroupBox {:title "All feeds" :layout :vbox :object-name "diagnostics"} panel)
+        _ (qt/make :QLabel {:text "Analysis steps (off at start):" :tool-tip "Switch steps on one at a time and watch the fps line of each feed"} global)
         step-boxes (into {} (for [[k text] analysis-steps]
                               [k (qt/make :QCheckBox {:text text :object-name (str "analysis-" (name k))
-                                                      :checked (contains? @analysis k)} diagnostics)]))
-        _ (qt/make :QWidget {:stretch 1} diagnostics)
-        _ (qt/make :QLabel {:text "Buffer:"} diagnostics)
+                                                      :checked (contains? @analysis k)} global)]))
+        buffer-row (qt/make :QWidget {:layout [:hbox {:margins 0}]} global)
+        _ (qt/make :QLabel {:text "Buffer:"} buffer-row)
         buffer-box (qt/make :QSpinBox {:object-name "buffer-ms" :minimum 0 :maximum engine/max-buffer-ms
-                                       :single-step 500 :suffix " ms" :value @buffer-ms
+                                       :single-step 500 :suffix " ms" :value @buffer-ms :stretch 1
                                        :tool-tip "Delay live feeds by this much and play frames evenly by stream time. YouTube live arrives in about 2 s bursts; 0 shows frames as they arrive."}
-                            diagnostics)
-        status (qt/make :QLabel {:text "Local counts only"} live)
-        label-status (qt/make :QLabel {:object-name "label-status"} live)
+                            buffer-row)
+        status (qt/make :QLabel {:text "Local counts only" :word-wrap true :object-name "fusion-status"} global)
+        label-status (qt/make :QLabel {:object-name "label-status" :word-wrap true} global)
         ;; Once there is a matrix; it then follows fusion-settings.
         start-fusion! (fn []
                         (when (and (nil? @fusion) (:matrix @fusion-settings) (contains? @analysis :fusion))
@@ -177,7 +188,8 @@
                               (qt/set! label-status :text (str "Can't open " path ": " (or (ex-message e) "error"))))))))]
     ;; Label windows go with the main window.
     (qt/on-event! win :close (fn [_] (doseq [w (vals @labelers)] ((:close! w))) nil))
-    (doseq [camera [:fnn :ann]] (swap! contexts assoc camera (pane! row camera (get atoms camera) open-label!)))
+    (doseq [camera [:fnn :ann]] (swap! contexts assoc camera (pane! monitors panel camera (get atoms camera) open-label!)))
+    (qt/make :QWidget {:stretch 1} panel)
     (start-fusion!)
     (qt/on! buffer-box :value-changed (fn [v] (reset! buffer-ms (long v))))
     (doseq [[k box] step-boxes]
@@ -218,11 +230,13 @@
                                                 :matrix (landmarks/matrix pairs)}))
                                 (start-fusion!))
                    :save! (when scene-path (fn [pairs] (save-all! ((:shapes page)) pairs)))})
-          pages (tabs/install! win [[:live "Live" :live live] [:scene "Scene" :scene (:root page)]
-                                    [:pairs "Pairs" :pairs (:root ppage)]])]
+          pages (tabs/install! central [[:live "Live" :live live] [:scene "Scene" :scene (:root page)]
+                                        [:pairs "Pairs" :pairs (:root ppage)]]
+                               {:bar? false})
+          view-menu (tabs/view-menu! win pages [[:live "Live"] [:scene "Scene"] [:pairs "Pairs"]])]
       (reset! scene-page page)
       (reset! pairs-page ppage)
-      (reset! switcher (assoc pages :win win :atoms atoms :fusion-settings fusion-settings))
+      (reset! switcher (assoc pages :win win :atoms atoms :fusion-settings fusion-settings :view-actions (:actions view-menu)))
       ;; Take the picture when the page is first shown, by when the feeds have frames.
       ;; Keyed, so tabs/install!'s own handler (button sync) stays.
       (qt/on! (:pages pages) :current-changed :scene-refresh
@@ -230,7 +244,7 @@
                         :scene ((:refresh! page))
                         :pairs ((:refresh! ppage))
                         nil))))
-    (qt/set! win :size {:width 1200 :height 520})
+    (qt/set! win :size {:width 1600 :height 1000})
     (qt/show! win) win))
 
 (defn shutdown! [contexts]

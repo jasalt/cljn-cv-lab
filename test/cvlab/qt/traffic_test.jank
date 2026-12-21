@@ -53,6 +53,15 @@
               (qt/set! (find-widget "buffer-ms") :value 2500)
               (check "buffer box sets the playout delay" (= 2500 @app/buffer-ms))
               (qt/set! (find-widget "buffer-ms") :value 0)
+              ;; Monitors one above the other on the left, controls on the right.
+              (let [geo (fn [id] (let [p (qt/get id :pos) z (qt/get id :size)] {:x (:x p) :y (:y p) :w (:width z) :h (:height z)}))
+                    fnn (geo (find-widget "fnn")) ann (geo (find-widget "ann"))
+                    panel (geo (find-widget "panel"))]
+                (check "monitors share a column" (= (:x fnn) (:x ann)))
+                (check "fnn above ann" (< (+ (:y fnn) (:h fnn)) (:y ann)))
+                (check "monitors have equal height" (< (abs (- (:h fnn) (:h ann))) 3))
+                (check "controls are right of the monitors" (> (:x panel) (+ (:x fnn) (:w fnn))))
+                (check "monitors are wider than the panel" (> (:w fnn) (:w panel))))
               (check "both inputs on by default"
                      (and (qt/get (find-widget "input-fnn") :checked) (qt/get (find-widget "input-ann") :checked)
                           (= 2 (cv/open-count))))
@@ -84,7 +93,9 @@
               ;; The scene file written before start is in the ann config.
               (check "scene file loaded at start" (= ann-zone (:zone @(get-in @app/switcher [:atoms :ann]))))
               (check "no picture until the page is shown" (empty? (:snaps @(:state @app/scene-page))))
-              (t/click! (get-in @app/switcher [:buttons :scene])))
+              (check "no tab bar: pages come from the View menu" (nil? (:bar @app/switcher)))
+              (check "live is checked in the menu" (qt/get (get-in @app/switcher [:view-actions :live]) :checked))
+              (qt/invoke! (get-in @app/switcher [:view-actions :scene]) :trigger))
             (fn []
               (check "scene page is showing" (= :scene (tabs/current @app/switcher)))
               (check "first picture taken on showing" (some? (get-in @(:state @app/scene-page) [:snaps :fnn])))
@@ -109,7 +120,7 @@
                 (check "saved fnn zone" (= 3 (count (get-in saved [:fnn :zone]))))
                 (check "saved ann zone" (= ann-zone (get-in saved [:ann :zone]))))
               (check "start-up matrix is from the config's pairs" (some? (:matrix @(:fusion-settings @app/switcher))))
-              (t/click! (get-in @app/switcher [:buttons :pairs])))
+              (qt/invoke! (get-in @app/switcher [:view-actions :pairs]) :trigger))
             (fn []
               (let [p @app/pairs-page]
                 (check "pairs page has both pictures" (= #{:ann :fnn} (set (keys (:snaps @(:state p))))))
