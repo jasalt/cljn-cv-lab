@@ -1,5 +1,6 @@
 (ns cvlab.qt.traffic-test
-  (:require [cljn-qt.core :as qt] [cljn-qt.test :as t]
+  (:require [cljn-qt.core :as qt] [cljn-qt.test :as t] [cvlab.qt.tabs :as tabs]
+            [cvlab.scene :as scene] [cvlab.scene-file :as sf]
             [cvlab.qt.traffic :as app] [cvlab.labels :as labels] [cvlab.vision :as cv]))
 
 (defonce failures (atom []))
@@ -25,13 +26,17 @@
         ;; Identity calibration and a fixed offset turn fusion on for the demo.
         config (-> app/demo
                    (assoc :offset-ms 0 :pairs [[0 0 0 0] [0 100 0 100] [100 0 100 0] [100 100 100 100]])
-                   (assoc-in [:fnn :recording] recording))]
+                   (assoc-in [:fnn :recording] recording))
+        scene-path (str "target/traffic-test.scene.edn")
+        ann-zone [[0.3 0.3] [0.7 0.3] [0.5 0.7]]]
+    (when (cv/file-exists? scene-path) (cv/rename-file! scene-path (str scene-path ".old")))
+    (sf/save! scene-path {:ann {:zone ann-zone}})
     (when (cv/file-exists? labels-file) (cv/rename-file! labels-file (str labels-file ".old")))
     (cv/write-test-video! recording {:width 160 :height 120 :frames 20 :fps 10})
     (try
       (qt/run!
         (fn []
-          (app/ui config contexts)
+          (app/ui config contexts {:scene-path scene-path})
           ;; GUI liveness: a 20 ms timer keeps firing while both feeds and fusion run.
           (letfn [(probe [] (swap! ticks inc) (qt/later! 20 probe))] (probe))
           (steps 700
@@ -64,11 +69,39 @@
             (fn []
               (check "reopened with its saved labels"
                      (= 1 (count (:events @(:labels (get @app/labelers :fnn))))))
+              ;; The scene file written before start is in the ann config.
+              (check "scene file loaded at start" (= ann-zone (:zone @(get-in @app/switcher [:atoms :ann]))))
+              (check "no picture until the page is shown" (empty? (:snaps @(:state @app/scene-page))))
+              (t/click! (get-in @app/switcher [:buttons :scene])))
+            (fn []
+              (check "scene page is showing" (= :scene (tabs/current @app/switcher)))
+              (check "first picture taken on showing" (some? (get-in @(:state @app/scene-page) [:snaps :fnn])))
+              ;; Three clicks make a zone on fnn; the live processor's config sees it.
+              (let [snap (get-in @(:state @app/scene-page) [:snaps :fnn])
+                    {iw :width ih :height} (cv/size snap)
+                    c (:canvas @app/scene-page)
+                    size (qt/get c :size)
+                    {:keys [scale x y]} (scene/fit iw ih (:width size) (:height size))]
+                (t/click! (qt/find (:root @app/scene-page) "tool-zone"))
+                (doseq [[u v] [[0.2 0.2] [0.8 0.2] [0.5 0.8]]]
+                  (let [px (+ x (* scale iw u)) py (+ y (* scale ih v))]
+                    (t/mouse! c :press px py :left)
+                    (t/mouse! c :release px py :left)))))
+            (fn []
+              (check "the processor's config has the new zone"
+                     (= 3 (count (:zone @(get-in @app/switcher [:atoms :fnn])))))
+              (check "ann is untouched" (= ann-zone (:zone @(get-in @app/switcher [:atoms :ann]))))
+              (t/click! (qt/find (:root @app/scene-page) "save-scene")))
+            (fn []
+              (let [saved (sf/load! scene-path)]
+                (check "saved fnn zone" (= 3 (count (get-in saved [:fnn :zone]))))
+                (check "saved ann zone" (= ann-zone (get-in saved [:ann :zone]))))
               (qt/invoke! (:win @app/switcher) :close))
             (fn []
               (check "closing the main window closes the label window" (empty? @app/labelers))))))
       (finally (app/shutdown! contexts)))
     (when (cv/file-exists? labels-file) (cv/rename-file! labels-file (str labels-file ".done")))
+    (when (cv/file-exists? scene-path) (cv/rename-file! scene-path (str scene-path ".done")))
     (when-not (and @ok (empty? @failures) (zero? (cv/open-count)) (= base (cv/live-count)) (> @ticks 30) (nil? @app/fusion))
       (throw (ex-info "traffic window failed" {:ok @ok :ticks @ticks :failures @failures
                                                :open (cv/open-count)})))

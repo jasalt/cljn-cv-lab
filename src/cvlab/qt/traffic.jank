@@ -2,12 +2,14 @@
   (:require [clojure.string :as str] [cljn-qt.core :as qt] [cvlab.qt.canvas :as canvas]
             [cvlab.engine :as engine] [cvlab.traffic :as traffic] [cvlab.fusion :as fusion]
             [cvlab.vision :as cv] [cvlab.scene :as scene] [cvlab.view-model :as vm]
-            [cvlab.qt.tabs :as tabs] [cvlab.qt.label :as label] [cvlab.labels :as labels]))
+            [cvlab.qt.tabs :as tabs] [cvlab.qt.label :as label] [cvlab.labels :as labels]
+            [cvlab.qt.scene-tab :as scene-tab] [cvlab.scene-file :as scene-file] [cvlab.shapes :as shapes]))
 
 (def demo {:fnn {:source engine/default-source} :ann {:source engine/default-source}})
 
-(defn- draw [ctx config w h]
-  (let [current @(:current ctx) obs (:observation current)
+(defn- draw [ctx config-atom w h]
+  (let [config @config-atom
+        current @(:current ctx) obs (:observation current)
         {:keys [width height]} (:size obs)
         cmds (vm/frame-scene @(:state ctx) current w h)]
     (if-not obs cmds
@@ -20,14 +22,15 @@
                            (for [o (:objects obs) :when (> (count (:trail o)) 1)]
                              (line "#00e5ff" (:trail o)))))))))
 
-(defn- pane! [parent camera config on-label]
-  (let [column (qt/make :QWidget {:layout :vbox :stretch 1} parent)
+(defn- pane! [parent camera config-atom on-label]
+  (let [config @config-atom
+        column (qt/make :QWidget {:layout :vbox :stretch 1} parent)
         history (atom {})
         ctx (engine/make {:timestamps? true :retry (:retry config {})
-                          :make-process #(traffic/processor camera config history %)})
+                          :make-process #(traffic/processor camera config-atom history %)})
         title (name camera)
         _ (qt/make :QLabel {:text title} column)
-        view (canvas/make (fn [_ w h] (draw ctx config w h))
+        view (canvas/make (fn [_ w h] (draw ctx config-atom w h))
                           {:object-name title :minimum-size {:width 320 :height 240} :stretch 1} column)
         label (qt/make :QLabel {:word-wrap true} column)
         retry (qt/make :QPushButton {:text "Reconnect"} column)
@@ -82,8 +85,15 @@
 ;; The page switcher of the open window (for tests and the REPL).
 (defonce switcher (atom nil))
 
-(defn ui [config contexts]
-  (let [matrix (when (:pairs config) (cv/homography (:pairs config)))
+(defonce scene-page (atom nil))
+
+(defn ui
+  "opts: :scene-path, where the Scene page saves and where an earlier scene is
+   loaded from (without it the page can't save)."
+  [config-in contexts & [{:keys [scene-path]}]]
+  (let [config (scene-file/apply-to-config config-in (when scene-path (scene-file/load! scene-path)))
+        atoms (into {} (map (fn [camera] [camera (atom (get config camera))]) [:fnn :ann]))
+        matrix (when (:pairs config) (cv/homography (:pairs config)))
         win (qt/make :QWidget {:window-title "Shibuya traffic" :layout :vbox})
         ;; The live page is parentless until the switcher adopts it.
         live (qt/make :QWidget {:layout :vbox :object-name "live-page"})
@@ -92,7 +102,7 @@
         label-status (qt/make :QLabel {:object-name "label-status"} live)
         refresh-labels! (fn [] (when (qt/alive? label-status) (qt/set! label-status :text (label-text))))
         open-label! (fn [camera]
-                      (when-let [path (:recording (camera config))]
+                      (when-let [path (:recording @(get atoms camera))]
                         (if-let [w (get @labelers camera)]
                           (qt/show! (:window w))
                           (try
@@ -102,21 +112,39 @@
                               (add-watch (:labels w) ::status (fn [_ _ _ _] (qt/later! 0 refresh-labels!)))
                               (refresh-labels!))
                             (catch cpp/jank.runtime.object_ref e
-                              (qt/set! label-status :text (str "Can't open " path ": " (or (ex-message e) "error"))))))))
-        pages (tabs/install! win [[:live "Live" :live live]])]
-    (reset! switcher (assoc pages :win win))
+                              (qt/set! label-status :text (str "Can't open " path ": " (or (ex-message e) "error"))))))))]
     ;; Label windows go with the main window.
     (qt/on-event! win :close (fn [_] (doseq [w (vals @labelers)] ((:close! w))) nil))
-    (doseq [camera [:fnn :ann]] (swap! contexts assoc camera (pane! row camera (camera config) open-label!)))
+    (doseq [camera [:fnn :ann]] (swap! contexts assoc camera (pane! row camera (get atoms camera) open-label!)))
     (when matrix
       (reset! fusion
         (fusion/start! config matrix {:fnn (:history (:fnn @contexts)) :ann (:history (:ann @contexts))}
                        {:on-result (fn [{:keys [text]}]
                                      (qt/later! 0 #(when (qt/alive? status) (qt/set! status :text text))))})))
+    ;; The Scene page edits the same atoms the processors read every frame.
+    (let [page (scene-tab/make!
+                 {:cameras (into {} (map (fn [[k a]] [k @a]) atoms))
+                  :order [:fnn :ann]
+                  :snapshot (fn [camera]
+                              (when-let [f (some-> (get @contexts camera) :current deref :frame)]
+                                (cv/retain f)))
+                  :on-change (fn [camera finished]
+                               (swap! (get atoms camera)
+                                      (fn [c] (merge (apply dissoc c shapes/keys-of-interest) finished))))
+                  :save-path scene-path})
+          pages (tabs/install! win [[:live "Live" :live live] [:scene "Scene" :scene (:root page)]])]
+      (reset! scene-page page)
+      (reset! switcher (assoc pages :win win :atoms atoms))
+      ;; Take the picture when the page is first shown, by when the feeds have frames.
+      ;; Keyed, so tabs/install!'s own handler (button sync) stays.
+      (qt/on! (:pages pages) :current-changed :scene-refresh
+              (fn [_] (when (= :scene (tabs/current pages)) ((:refresh! page))))))
     (qt/set! win :size {:width 1200 :height 520})
     (qt/show! win) win))
 
 (defn shutdown! [contexts]
+  (when-let [page @scene-page] ((:close! page)))
+  (reset! scene-page nil)
   (some-> @fusion fusion/stop!)
   (reset! fusion nil)
   (doseq [w (vals @labelers)] ((:close! w)))
@@ -127,4 +155,5 @@
 
 (defn -main [& args]
   (let [config (if-let [path (first args)] (read-string (slurp path)) demo) contexts (atom {})]
-    (try (qt/run! #(ui config contexts)) (finally (shutdown! contexts)))))
+    (try (qt/run! #(ui config contexts {:scene-path (when-let [p (first args)] (scene-file/path-for p))}))
+         (finally (shutdown! contexts)))))
