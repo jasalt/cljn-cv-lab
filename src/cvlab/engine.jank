@@ -71,10 +71,26 @@
                         :source-ms (media-ms ctx src)}}
       (catch cpp/jank.runtime.object_ref e (cv/release! m) (throw e)))))
 
+(defn- count-grab!
+  "Source arrival, apart from display: frames read per second and the longest
+   wait between two reads, published once a second as :src-fps and
+   :src-gap-ms. A live HLS stream can average 30 fps yet deliver in 2 s
+   bursts."
+  [ctx window]
+  (let [t (cv/now-seconds)
+        {:keys [t0 n gap]} (swap! window (fn [{:keys [last] :as w}]
+                                           (-> w (update :n inc)
+                                               (update :gap max (if last (- t last) 0.0))
+                                               (assoc :last t))))]
+    (when (>= (- t t0) 1.0)
+      (swap! (:state ctx) assoc :src-fps (/ n (- t t0)) :src-gap-ms (* 1000.0 gap))
+      (swap! window assoc :t0 t :n 0 :gap 0.0))))
+
 (defn- produce! [ctx worker spec]
   ;; Only opt-in live sources drain continuously. The reader owns the source;
   ;; the consumer takes ownership of each raw frame atomically before inference.
   (let [src (cv/open! spec) live? (:live? spec) raw (atom nil) done (atom false)
+        window (atom {:t0 (cv/now-seconds) :n 0 :gap 0.0 :last nil})
         consumer (when live?
                    (future
                      (while (and (not @done) (running? ctx worker))
@@ -88,6 +104,7 @@
                        (catch cpp/jank.runtime.object_ref e
                          (when live? (throw e))
                          (problem! ctx worker "" e) nil))]
+            (when v (count-grab! ctx window))
             (cond (nil? v) (cv/sleep-ms 100)
                   live? (replace! raw v)
                   :else (do (process! ctx worker v)
