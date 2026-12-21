@@ -1,0 +1,109 @@
+(ns cvlab.shapes-test
+  (:require [cvlab.shapes :as shapes]
+            [cvlab.scene :as scene]))
+
+(defonce failures (atom []))
+(defn- check [label ok] (when-not ok (swap! failures conj label)) ok)
+
+(defn- thrown [f]
+  (try (f) nil (catch cpp/jank.runtime.object_ref e (or (ex-message e) "thrown"))))
+
+(defn- near? [a b] (< (abs (- a b)) 1.0e-9))
+(defn- same? [[a b] [c d]] (and (near? a c) (near? b d)))
+
+(def tri [[0.1 0.1] [0.5 0.1] [0.3 0.4]])
+
+(defn -main [& _]
+  ;; from-config keeps only the editable keys and turns seqs into vectors.
+  (check "from-config"
+         (= {:gate [[0.2 0.3] [0.4 0.2]] :zone tri :masks [[[0.0 0.0] [0.1 0.0] [0.1 0.1]]]}
+            (shapes/from-config {:gate (list [0.2 0.3] [0.4 0.2]) :zone (list [0.1 0.1] [0.5 0.1] [0.3 0.4])
+                                 :masks [(list [0.0 0.0] [0.1 0.0] [0.1 0.1])]
+                                 :offset-ms 20000 :source {:kind :x}})))
+  (check "from-config of nothing" (= {} (shapes/from-config {:source 1})))
+
+  ;; normalize: pixel -> 0..1, clamped.
+  (check "normalize centre" (same? [0.5 0.5] (shapes/normalize [320 240] 640 480)))
+  (check "normalize clamps" (same? [1.0 0.0] (shapes/normalize [700 -5] 640 480)))
+  (check "normalize needs a size" (re-find #"size" (str (thrown #(shapes/normalize [1 1] 0 480)))))
+
+  ;; Adding points.
+  (let [s (-> {} (shapes/add-point [:zone] [0.1 0.1]) (shapes/add-point [:zone] [0.5 0.1]) (shapes/add-point [:zone] [0.3 0.4]))]
+    (check "zone grows by add-point" (= tri (:zone s)))
+    (check "add-point clamps" (= [[1.0 0.0]] (:zone (shapes/add-point {} [:zone] [3 -2])))))
+  (let [g (-> {} (shapes/add-point [:gate] [0.2 0.3]) (shapes/add-point [:gate] [0.4 0.2]))]
+    (check "gate holds two" (= 2 (count (:gate g))))
+    (check "third gate point refused" (re-find #"two points" (str (thrown #(shapes/add-point g [:gate] [0.5 0.5]))))))
+  (check "mask point needs a mask" (re-find #"no such mask" (str (thrown #(shapes/add-point {} [:masks 0] [0.1 0.1])))))
+  (let [s (-> {} shapes/new-mask shapes/new-mask (shapes/add-point [:masks 1] [0.2 0.2]))]
+    (check "new-mask adds empty masks" (= [[] [[0.2 0.2]]] (:masks s)))
+    (check "targets lists them" (= [[:masks 0] [:masks 1]] (shapes/targets s)))
+    (check "empty mask has no points" (= [] (shapes/points s [:masks 0]))))
+
+  ;; Moving points.
+  (let [s {:zone tri}]
+    (check "move-point" (= [[0.1 0.1] [0.6 0.2] [0.3 0.4]] (:zone (shapes/move-point s [:zone] 1 [0.6 0.2]))))
+    (check "move-point clamps" (= [1.0 1.0] (second (:zone (shapes/move-point s [:zone] 1 [9 9])))))
+    (check "move-point: no such point" (re-find #"no such point" (str (thrown #(shapes/move-point s [:zone] 3 [0 0])))))
+    (check "move leaves the input alone" (= tri (:zone s))))
+
+  ;; Removing points.
+  (check "remove middle point" (= [[0.1 0.1] [0.3 0.4]] (:zone (shapes/remove-point {:zone tri} [:zone] 1))))
+  (check "removing the last zone point drops :zone" (= {} (shapes/remove-point {:zone [[0.1 0.1]]} [:zone] 0)))
+  (check "removing a gate point leaves one" (= [[0.4 0.2]] (:gate (shapes/remove-point {:gate [[0.2 0.3] [0.4 0.2]]} [:gate] 0))))
+  (check "emptied mask is removed, others kept"
+         (= {:masks [tri]} (shapes/remove-point {:masks [[[0.5 0.5]] tri]} [:masks 0] 0)))
+  (check "emptying the only mask drops :masks" (= {} (shapes/remove-point {:masks [[[0.5 0.5]]]} [:masks 0] 0)))
+  (check "remove-point: no such point" (re-find #"no such point" (str (thrown #(shapes/remove-point {:zone tri} [:zone] -1)))))
+  (check "remove-shape zone" (= {:gate [[0 0] [1 1]]} (shapes/remove-shape {:gate [[0 0] [1 1]] :zone tri} [:zone])))
+  (check "remove-shape mask keeps the rest"
+         (= {:masks [tri]} (shapes/remove-shape {:masks [[[0.0 0.0]] tri]} [:masks 0])))
+  (check "remove-shape: no such mask" (re-find #"no such mask" (str (thrown #(shapes/remove-shape {} [:masks 2])))))
+  (check "unknown target" (re-find #"unknown target" (str (thrown #(shapes/points {} [:blob])))))
+
+  ;; hit: radius is in image pixels, so a 1000 x 100 image does not stretch it.
+  (let [s {:zone tri :masks [[[0.9 0.9] [0.95 0.9] [0.95 0.95]]]}]
+    (check "hit on a point" (= {:target [:zone] :index 1} (select-keys (shapes/hit s [500 10] 1000 100 8) [:target :index])))
+    (check "hit just inside the radius" (some? (shapes/hit s [507 10] 1000 100 8)))
+    (check "miss just outside" (nil? (shapes/hit s [509 10] 1000 100 8)))
+    (check "radius is not stretched by aspect: 8 px above is out in y only when > 8"
+           (and (some? (shapes/hit s [500 18] 1000 100 8.0)) (nil? (shapes/hit s [500 19] 1000 100 8.0))))
+    (check "hit finds mask points" (= [:masks 0] (:target (shapes/hit s [950 90] 1000 100 8))))
+    (check "hit nothing in empty shapes" (nil? (shapes/hit {} [1 1] 100 100 50)))
+    ;; Two points 4 px apart: the nearer wins; an exact tie goes to the earlier one.
+    (let [two {:zone [[0.5 0.5] [0.504 0.5] [0.6 0.9]]}]
+      (check "nearer of two wins" (= 1 (:index (shapes/hit two [503 50] 1000 100 8))))
+      (check "tie goes to the earlier point" (= 0 (:index (shapes/hit two [502 50] 1000 100 8))))))
+
+  ;; problems
+  (check "complete shapes have no problems" (empty? (shapes/problems {:gate [[0.2 0.3] [0.4 0.2]] :zone tri :masks [tri]})))
+  (check "nothing at all is fine" (empty? (shapes/problems {})))
+  (check "one-point gate" (= ["the gate needs two points"] (shapes/problems {:gate [[0.2 0.3]]})))
+  (check "degenerate gate" (= ["the gate's two points are the same"] (shapes/problems {:gate [[0.2 0.3] [0.2 0.3]]})))
+  (check "two-point zone" (= ["the zone needs at least three points"] (shapes/problems {:zone [[0 0] [1 1]]})))
+  (check "second mask unfinished" (= ["mask 2 needs at least three points"] (shapes/problems {:masks [tri [[0.1 0.1]]]})))
+  (check "out of range" (= ["a point lies outside the image"] (shapes/problems {:zone [[0 0] [1 1] [1.5 0]]})))
+
+  ;; commands are valid drawing commands, in widget pixels.
+  (let [s {:gate [[0.0 0.5] [1.0 0.5]] :zone tri :masks [[[0.8 0.8] [0.9 0.8] [0.9 0.9]] []]}
+        cmds (shapes/commands s 640 480 640 480 {})]
+    (check "commands validate" (nil? (thrown #(scene/validate cmds))))
+    (check "gate line spans the image" (let [[_ _ _ pts] (first cmds)] (and (same? [0.0 240.0] (first pts)) (same? [640.0 240.0] (second pts)))))
+    (check "gate is not closed" (= 2 (count (nth (first cmds) 3))))
+    (check "zone is closed" (let [zone (some (fn [c] (when (= (:zone shapes/colors) (second c)) c)) cmds)
+                                  pts (nth zone 3)]
+                              (= (first pts) (last pts))))
+    ;; gate: 1 line + 2 markers, zone: 1 + 3, first mask: 1 + 3; the empty mask draws nothing.
+    (check "a marker per point plus a line per shape" (= (+ 3 4 4) (count cmds))))
+  (let [cmds (shapes/commands {:zone tri} 100 100 300 100 {:selected {:target [:zone] :index 2}})
+        whites (filter (fn [c] (= (:selected shapes/colors) (second c))) cmds)]
+    (check "exactly one selected marker" (= 1 (count whites)))
+    (check "selected marker is wider" (= 3 (nth (first whites) 2)))
+    ;; 100x100 image in a 300x100 widget: scale 1, centred at x = 100.
+    (check "letterboxed placement" (let [[_ _ _ pts] (first whites)] (same? [(- 130.0 4) (- 40.0 4)] (first pts)))))
+  (check "two-point zone draws a line, not a polygon"
+         (= 2 (count (nth (first (shapes/commands {:zone [[0 0] [1 1]]} 10 10 10 10 {})) 3))))
+
+  (if (empty? @failures)
+    (println "shapes edit, hit-test, problems and drawing passed")
+    (throw (ex-info "shapes test failed" {:failures @failures}))))

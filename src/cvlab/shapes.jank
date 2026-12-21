@@ -1,0 +1,164 @@
+(ns cvlab.shapes
+  "The geometry of one camera, as plain data, edited by point:
+
+     {:gate  [[x y] [x y]]          ; counting line, 2 points
+      :zone  [[x y] ...]            ; counted area, polygon
+      :masks [[[x y] ...] ...]}     ; areas to ignore, polygons
+
+   Coordinates are normalized 0..1 within the image (the same data
+   `traffic.edn` holds), so they survive a resolution change. A *target*
+   names one shape: [:gate], [:zone] or [:masks i]. Every function returns new
+   data; nothing here touches a window. Pixel arguments are widget or image
+   pixels as the docstring says."
+  (:require [cvlab.scene :as scene]))
+
+(def keys-of-interest [:gate :zone :masks])
+
+(defn from-config
+  "The editable part of a camera's config."
+  [config]
+  (let [s (select-keys config keys-of-interest)]
+    (cond-> s
+      (:gate s) (update :gate (fn [g] (mapv vec g)))
+      (:zone s) (update :zone (fn [z] (mapv vec z)))
+      (:masks s) (update :masks (fn [ms] (mapv (fn [m] (mapv vec m)) ms))))))
+
+(defn- bad! [message data] (throw (ex-info (str "shapes: " message) data)))
+
+(defn- clamp01 [v] (max 0.0 (min 1.0 (double v))))
+
+(defn clamp-point [[x y]] [(clamp01 x) (clamp01 y)])
+
+(defn normalize
+  "Image pixel [x y] in a width x height image -> normalized, clamped to 0..1."
+  [[x y] width height]
+  (when-not (and (pos? width) (pos? height)) (bad! "image size must be positive" {:width width :height height}))
+  (clamp-point [(/ x (double width)) (/ y (double height))]))
+
+(defn points
+  "The points of a target, [] when it isn't there yet."
+  [shapes target]
+  (case (first target)
+    :gate (vec (:gate shapes))
+    :zone (vec (:zone shapes))
+    :masks (let [i (second target)]
+             (if (and (integer? i) (< -1 i (count (:masks shapes)))) (vec (nth (:masks shapes) i)) []))
+    (bad! "unknown target" {:target target})))
+
+(defn targets
+  "Every target present: [:gate] [:zone] [:masks 0] ..."
+  [shapes]
+  (vec (concat (when (seq (:gate shapes)) [[:gate]])
+               (when (seq (:zone shapes)) [[:zone]])
+               (map-indexed (fn [i _] [:masks i]) (:masks shapes)))))
+
+(defn- put [shapes target pts]
+  (case (first target)
+    :gate (assoc shapes :gate pts)
+    :zone (assoc shapes :zone pts)
+    :masks (let [i (second target) ms (vec (:masks shapes))]
+             (when-not (< -1 i (count ms)) (bad! "no such mask" {:target target :masks (count ms)}))
+             (assoc shapes :masks (assoc ms i pts)))))
+
+(defn new-mask
+  "Add an empty mask. Its target is [:masks (dec (count (:masks result)))]."
+  [shapes]
+  (update shapes :masks (fn [ms] (conj (vec ms) []))))
+
+(defn add-point
+  "Append a normalized point to the target. A gate holds two points, so a
+   third is an error: move or remove one first."
+  [shapes target p]
+  (let [pts (points shapes target)]
+    (when (and (= :gate (first target)) (>= (count pts) 2))
+      (bad! "a gate has two points; move or remove one first" {:target target}))
+    (when (and (= :masks (first target)) (not (< -1 (second target) (count (:masks shapes)))))
+      (bad! "no such mask" {:target target}))
+    (put shapes target (conj pts (clamp-point p)))))
+
+(defn move-point [shapes target index p]
+  (let [pts (points shapes target)]
+    (when-not (< -1 index (count pts)) (bad! "no such point" {:target target :index index :count (count pts)}))
+    (put shapes target (assoc pts index (clamp-point p)))))
+
+(defn remove-point
+  "Remove one point. A mask left with no points is removed; an empty zone or
+   gate is dropped from the data."
+  [shapes target index]
+  (let [pts (points shapes target)]
+    (when-not (< -1 index (count pts)) (bad! "no such point" {:target target :index index :count (count pts)}))
+    (let [rest-pts (into (subvec pts 0 index) (subvec pts (inc index)))]
+      (if (seq rest-pts)
+        (put shapes target rest-pts)
+        (case (first target)
+          :gate (dissoc shapes :gate)
+          :zone (dissoc shapes :zone)
+          :masks (let [ms (:masks shapes) i (second target)
+                       left (into (subvec (vec ms) 0 i) (subvec (vec ms) (inc i)))]
+                   (if (seq left) (assoc shapes :masks left) (dissoc shapes :masks))))))))
+
+(defn remove-shape [shapes target]
+  (case (first target)
+    :gate (dissoc shapes :gate)
+    :zone (dissoc shapes :zone)
+    :masks (let [ms (vec (:masks shapes)) i (second target)]
+             (when-not (< -1 i (count ms)) (bad! "no such mask" {:target target}))
+             (let [left (into (subvec ms 0 i) (subvec ms (inc i)))]
+               (if (seq left) (assoc shapes :masks left) (dissoc shapes :masks))))))
+
+(defn hit
+  "The point of `shapes` nearest to image-pixel point p within radius pixels
+   (distance measured in a width x height image, so it is not stretched by
+   the aspect ratio): {:target :index :distance-sq}, or nil. Ties go to the
+   earlier shape and point."
+  [shapes p width height radius]
+  (let [[px py] p r2 (* radius radius)]
+    (reduce (fn [best target]
+              (reduce (fn [best [i [x y]]]
+                        (let [dx (- (* x width) px) dy (- (* y height) py) d2 (+ (* dx dx) (* dy dy))]
+                          (if (and (<= d2 r2) (or (nil? best) (< d2 (:distance-sq best))))
+                            {:target target :index i :distance-sq d2}
+                            best)))
+                      best (map-indexed vector (points shapes target))))
+            nil (targets shapes))))
+
+(defn problems
+  "Why these shapes can't be used as a config, as a vector of strings (empty
+   when fine). An unfinished shape is a problem here but not an error to
+   draw."
+  [shapes]
+  (let [{:keys [gate zone masks]} shapes
+        out-of-range? (fn [pts] (some (fn [[x y]] (or (< x 0) (> x 1) (< y 0) (> y 1))) pts))]
+    (vec (concat
+           (when (and gate (not= 2 (count gate))) ["the gate needs two points"])
+           (when (and (= 2 (count gate)) (= (first gate) (second gate))) ["the gate's two points are the same"])
+           (when (and zone (< (count zone) 3)) ["the zone needs at least three points"])
+           (for [[i m] (map-indexed vector masks) :when (< (count m) 3)]
+             (str "mask " (inc i) " needs at least three points"))
+           (when (out-of-range? (concat gate zone (apply concat masks))) ["a point lies outside the image"])))))
+
+(def colors {:gate "#ffcc00" :zone "#b388ff" :mask "#ff8a65" :selected "#ffffff"})
+
+(defn- square [[x y] r] [[(- x r) (- y r)] [(+ x r) (- y r)] [(+ x r) (+ y r)] [(- x r) (+ y r)] [(- x r) (- y r)]])
+
+(defn commands
+  "Drawing commands (see `cvlab.scene`) for the shapes over an image of
+   iw x ih drawn into a w x h widget: each shape as a line or closed polygon
+   and a small square on every point; the selected point {:target :index}
+   is white. Draw after the image."
+  [shapes iw ih w h {:keys [selected]}]
+  (let [{:keys [scale x y]} (scene/fit iw ih w h)
+        to-widget (fn [[u v]] [(+ x (* scale iw u)) (+ y (* scale ih v))])
+        color-of (fn [target] (case (first target) :gate (:gate colors) :zone (:zone colors) (:mask colors)))]
+    (vec (mapcat
+           (fn [target]
+             (let [pts (mapv to-widget (points shapes target))
+                   closed? (and (not= :gate (first target)) (>= (count pts) 3))
+                   color (color-of target)]
+               (concat
+                 (when (>= (count pts) 2) [[:polyline color 2 (if closed? (conj pts (first pts)) pts)]])
+                 (map-indexed (fn [i p]
+                                (let [on? (and selected (= target (:target selected)) (= i (:index selected)))]
+                                  [:polyline (if on? (:selected colors) color) (if on? 3 2) (square p 4)]))
+                              pts))))
+           (targets shapes)))))
