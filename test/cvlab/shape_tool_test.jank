@@ -1,0 +1,90 @@
+(ns cvlab.shape-tool-test
+  (:require [cvlab.shape-tool :as tool]))
+
+(defonce failures (atom []))
+(defn- check [label ok] (when-not ok (swap! failures conj label)) ok)
+
+(defn- near? [a b] (< (abs (- a b)) 1.0e-9))
+(defn- same? [[a b] [c d]] (and (near? a c) (near? b d)))
+
+;; A 1000 x 500 image; grab radius 10 px.
+(defn- press [s button p] (tool/press s button p 1000 500 10))
+(defn- click [s p] (-> s (press :left p) tool/release))
+
+(defn -main [& _]
+  ;; Zone: clicks add points in normalized form.
+  (let [s (-> (tool/start {} :zone) (click [100 50]) (click [900 50]) (click [500 450]))]
+    (check "zone gets three points" (= 3 (count (:zone (:shapes s)))))
+    (check "pixels are normalized" (same? [0.1 0.1] (first (:zone (:shapes s)))))
+    (check "last added point is selected" (= {:target [:zone] :index 2} (:selected s)))
+
+    ;; Pressing near a point grabs it instead of adding, and a drag moves it.
+    (let [g (press s :left [905 55])]
+      (check "press near a point adds nothing" (= 3 (count (:zone (:shapes g)))))
+      (check "and grabs it" (and (:drag? g) (= {:target [:zone] :index 1} (:selected g))))
+      (let [m (tool/move g [800 100] 1000 500)]
+        (check "drag moves the point" (same? [0.8 0.2] (second (:zone (:shapes m)))))
+        (check "other points stay" (same? [0.1 0.1] (first (:zone (:shapes m))))))
+      (let [m (-> g (tool/move [800 100] 1000 500) (tool/move nil 1000 500))]
+        (check "over the bars the point stays put" (same? [0.8 0.2] (second (:zone (:shapes m))))))
+      (let [m (-> g tool/release (tool/move [10 10] 1000 500))]
+        (check "after release, moving does nothing" (same? [0.9 0.1] (second (:zone (:shapes m)))))))
+
+    ;; Right-click deletes the point under the pointer; elsewhere does nothing.
+    (let [d (press s :right [505 445])]
+      (check "right-click removes that point" (= 2 (count (:zone (:shapes d)))))
+      (check "selection cleared" (nil? (:selected d))))
+    (check "right-click on empty space does nothing" (= s (press s :right [300 300]))))
+
+  ;; Clicks over the letterbox bars (nil point) do nothing.
+  (let [s (tool/start {} :zone)]
+    (check "nil point: left" (= s (press s :left nil)))
+    (check "nil point: right" (= s (press s :right nil))))
+
+  ;; Gate: two points, then a message.
+  (let [s (-> (tool/start {} :gate) (click [100 100]) (click [400 100]))
+        third (press s :left [700 400])]
+    (check "gate has two points" (= 2 (count (:gate (:shapes s)))))
+    (check "third click refused with a message" (and (re-find #"two points" (str (:message third))) (= 2 (count (:gate (:shapes third))))))
+    (check "the message clears on the next good action" (nil? (:message (press third :left [102 102]))))
+    ;; Delete a gate point, then place another.
+    (let [d (-> third (press :right [105 105]) (click [700 400]))]
+      (check "after deleting one, a new gate point fits" (= 2 (count (:gate (:shapes d)))))))
+
+  ;; Masks: the first click with the mask tool starts a mask; new-mask starts another.
+  (let [s (-> (tool/start {} :mask) (click [100 100]) (click [200 100]) (click [200 200]))]
+    (check "first click creates mask 0"
+           (let [ms (:masks (:shapes s))]
+             (and (= 1 (count ms)) (= 3 (count (first ms)))
+                  (same? [0.1 0.2] (nth (first ms) 0)) (same? [0.2 0.2] (nth (first ms) 1)) (same? [0.2 0.4] (nth (first ms) 2)))))
+    (check "current mask is 0" (= 0 (:mask s)))
+    (let [n (-> s tool/new-mask (click [700 400]))]
+      (check "new-mask starts mask 1" (= 2 (count (:masks (:shapes n)))))
+      (check "clicks go to the new mask" (and (= 1 (:mask n)) (= 1 (count (second (:masks (:shapes n)))))))
+      (check "mask 0 untouched" (= 3 (count (first (:masks (:shapes n))))))
+      ;; Deleting the only point of mask 1 removes it; the tool then points at mask 0.
+      (let [d (press n :right [700 400])]
+        (check "emptied mask is removed" (= 1 (count (:masks (:shapes d)))))
+        (check "tool points at the remaining mask" (= 0 (:mask d))))
+      ;; delete-shape removes the whole current mask.
+      (let [d (tool/delete-shape n)]
+        (check "delete-shape removes the current mask" (= 1 (count (:masks (:shapes d)))))
+        (check "and keeps :mask valid" (= 0 (:mask d)))))
+    (check "delete-shape with no mask says so"
+           (re-find #"No mask" (str (:message (tool/delete-shape (tool/start {} :mask))))))
+    ;; Existing masks: start on the last one.
+    (check "start points at the last mask" (= 1 (:mask (tool/start {:masks [[[0 0]] [[1 1]]]} :mask)))))
+
+  ;; Switching tools.
+  (let [s (-> (tool/start {:zone [[0.1 0.1] [0.5 0.1] [0.3 0.4]]} :zone) (tool/select-tool :gate) (click [100 100]))]
+    (check "tool switch changes what a click adds" (= 1 (count (:gate (:shapes s)))))
+    (check "zone untouched" (= 3 (count (:zone (:shapes s))))))
+  (check "selecting a tool clears a message"
+         (nil? (:message (tool/select-tool (assoc (tool/start {} :gate) :message "x") :zone))))
+  (check "delete-shape removes the zone"
+         (nil? (:zone (:shapes (tool/delete-shape (tool/start {:zone [[0.1 0.1] [0.5 0.1] [0.3 0.4]]} :zone))))))
+  (check "delete-shape with nothing to delete is harmless" (= {} (:shapes (tool/delete-shape (tool/start {} :gate)))))
+
+  (if (empty? @failures)
+    (println "shape tool adds, grabs, drags and deletes points")
+    (throw (ex-info "shape tool test failed" {:failures @failures}))))

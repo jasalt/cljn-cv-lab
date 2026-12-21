@@ -1,0 +1,90 @@
+(ns cvlab.shape-tool
+  "What the mouse does in the Scene editor, as a function of state. No window.
+
+   state: {:shapes  geometry (see cvlab.shapes) of the camera being edited
+           :tool    :gate | :zone | :mask   (what a click on empty space adds to)
+           :mask    index of the mask being drawn, nil for none yet
+           :selected {:target :index} of the last point touched, or nil
+           :drag?   true between a press on a point and the release
+           :message text for the status line, nil when there is nothing to say}
+
+   Each event function takes the state, the event's image-pixel point (nil
+   over the letterbox bars) and the image size, and returns a new state."
+  (:require [cvlab.shapes :as shapes]))
+
+(defn start
+  "A state for editing `geometry` with `tool`."
+  [geometry tool]
+  {:shapes geometry :tool tool :mask (when (seq (:masks geometry)) (dec (count (:masks geometry))))
+   :selected nil :drag? false :message nil})
+
+(defn- mask-count [state] (count (:masks (:shapes state))))
+
+(defn- fix-mask
+  "Keep :mask pointing at a mask that exists (the last one when it doesn't)."
+  [state]
+  (let [n (mask-count state)]
+    (assoc state :mask (cond (zero? n) nil (and (:mask state) (< (:mask state) n)) (:mask state) :else (dec n)))))
+
+(defn- target-of [{:keys [tool mask]}]
+  (case tool :gate [:gate] :zone [:zone] :mask [:masks mask]))
+
+(defn select-tool
+  "Change the tool. Choosing :mask keeps drawing the current mask."
+  [state tool]
+  (-> state (assoc :tool tool :message nil :drag? false) fix-mask))
+
+(defn new-mask
+  "Start a new, empty mask and switch to the mask tool."
+  [state]
+  (let [s (shapes/new-mask (:shapes state))]
+    (assoc state :shapes s :tool :mask :mask (dec (count (:masks s))) :message nil)))
+
+(defn delete-shape
+  "Remove the whole shape the tool is on (the gate, the zone or the current mask)."
+  [state]
+  (if (and (= :mask (:tool state)) (nil? (:mask state)))
+    (assoc state :message "No mask to delete.")
+    (-> state
+        (assoc :shapes (shapes/remove-shape (:shapes state) (target-of state)) :selected nil :drag? false :message nil)
+        fix-mask)))
+
+(defn press
+  "Left button: grab the point under the pointer (within radius image pixels),
+   or add a point to the current shape. Right button: delete the point under
+   the pointer. A press over the letterbox bars does nothing."
+  [state button point width height radius]
+  (if-not point
+    state
+    (let [found (shapes/hit (:shapes state) point width height radius)]
+      (case button
+        :left
+        (if found
+          (assoc state :selected (select-keys found [:target :index]) :drag? true :message nil)
+          (let [state (if (and (= :mask (:tool state)) (nil? (:mask state))) (new-mask state) state)
+                target (target-of state)
+                n (shapes/normalize point width height)]
+            (try
+              (let [s (shapes/add-point (:shapes state) target n)]
+                (assoc state :shapes s :message nil :drag? false
+                       :selected {:target target :index (dec (count (shapes/points s target)))}))
+              (catch cpp/jank.runtime.object_ref e
+                (assoc state :message (str (or (ex-message e) "can't add a point")))))))
+        :right
+        (if found
+          (-> state
+              (assoc :shapes (shapes/remove-point (:shapes state) (:target found) (:index found))
+                     :selected nil :drag? false :message nil)
+              fix-mask)
+          state)
+        state))))
+
+(defn move
+  "Drag the grabbed point. Over the letterbox bars the point stays put."
+  [state point width height]
+  (if (and (:drag? state) (:selected state) point)
+    (let [{:keys [target index]} (:selected state)]
+      (assoc state :shapes (shapes/move-point (:shapes state) target index (shapes/normalize point width height))))
+    state))
+
+(defn release [state] (assoc state :drag? false))
