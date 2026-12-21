@@ -176,6 +176,18 @@
       (check (number? (:fusion-ms @seen)))
       (let [t (cv/now-seconds)] (fusion/stop! handle) (check (< (- (cv/now-seconds) t) 1)))
       (check (realized? (:worker handle))))
+    ;; With a settings atom, a new matrix applies on the next pass.
+    (let [h (atom {:generation 1 :frames [frame]})
+          settings (atom {:config {:offset-ms 0} :matrix nil})
+          seen (atom nil)
+          handle (fusion/start! settings {:fnn h :ann h} {:period-ms 20 :on-result #(reset! seen %)})]
+      (loop [left 200] (when (and (nil? @seen) (pos? left)) (cv/sleep-ms 10) (recur (dec left))))
+      (check (nil? (:pairs @seen)))
+      (swap! settings assoc :matrix matrix)
+      (reset! seen nil)
+      (loop [left 200] (when (and (nil? (:pairs @seen)) (pos? left)) (cv/sleep-ms 10) (recur (dec left))))
+      (check (= {1 1} (:pairs @seen)))
+      (fusion/stop! handle))
     ;; A hung resolver fails within its deadline instead of pinning the worker.
     (spit "target/hang-yt-dlp" "#!/bin/sh\nexec sleep 30\n")
     (check (zero? (cpp/system "chmod 755 target/hang-yt-dlp")))

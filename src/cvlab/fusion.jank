@@ -104,15 +104,13 @@
                                    (str "delayed bus/truck pairs " (pr-str (:pairs result)))
                                    "local counts only · waiting for calibration and alignment")))))
 
-(defn start!
-  "Run fusion every period-ms on its own thread until stop!. Reads the camera
-   history atoms; publishes the latest status to (:result handle) and calls
-   (on-result status). Never touches the UI."
-  [config matrix histories {:keys [period-ms on-result] :or {period-ms 1000 on-result (fn [_])}}]
+(defn- start!*
+  [settings histories {:keys [period-ms on-result] :or {period-ms 1000 on-result (fn [_])}}]
   (let [running (atom true) result (atom nil)
         worker (future
                  (while @running
                    (let [t (cv/now-seconds)
+                         {:keys [config matrix]} @settings
                          s (try (status config matrix @(:fnn histories) @(:ann histories))
                                 (catch cpp/jank.runtime.object_ref e
                                   {:text (str "fusion: " (or (ex-message e) (pr-str e)))}))
@@ -122,6 +120,18 @@
                        (when (and @running (pos? left)) (cv/sleep-ms (min 20 left)) (recur (- left 20))))))
                  true)]
     {:running running :result result :worker worker}))
+
+(defn start!
+  "Run fusion every period-ms on its own thread until stop!. Reads the camera
+   history atoms; publishes the latest status to (:result handle) and calls
+   (on-result status). Never touches the UI.
+
+   (start! config matrix histories opts), or (start! settings histories opts)
+   with an atom holding {:config :matrix}, read on every pass so new landmark
+   pairs or a new offset apply without a restart. A nil :matrix gives local
+   counts only."
+  ([settings histories opts] (start!* settings histories opts))
+  ([config matrix histories opts] (start!* (atom {:config config :matrix matrix}) histories opts)))
 
 (defn stop! [{:keys [running worker]}]
   (when running (reset! running false) @worker)
