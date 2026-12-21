@@ -120,6 +120,13 @@
                (when-let [p (fusion/project h [ax ay])]
                  (dist p [fx fy]))))))))
 
+(def name-worst-from
+  "Pair count from which the summary names the pair with the largest error.
+   With few pairs one bad pair bends every fit it is part of: with five, the
+   bad pair itself had the smallest held-out error (60 px) and the good ones
+   434-467 px (qt.pairs-tab-test). With 16 the bad one stood out."
+  8)
+
 (defn summary
   "{:pairs n :fit? :errors [...] :max :median :worst index :text} for display.
    gate-px is the distance fusion accepts between matched vehicles."
@@ -128,7 +135,7 @@
         fit? (some? (matrix pairs))
         errors (held-out pairs)
         known (sort (remove nil? errors))
-        worst (when (seq known) (apply max-key (fn [i] (or (nth errors i) -1.0)) (range n)))
+        worst (when (and (seq known) (>= n name-worst-from)) (apply max-key (fn [i] (or (nth errors i) -1.0)) (range n)))
         mx (when (seq known) (last known))
         median (when (seq known) (nth known (quot (count known) 2)))
         fmt (fn [v] (str (/ (double (int (+ 0.5 (* 10.0 v)))) 10.0)))]
@@ -137,8 +144,11 @@
              (< n min-pairs) (str n " pairs; fusion needs " min-pairs " or more")
              (not fit?) (str n " pairs, but they don't fit a homography (collinear or repeated?)")
              (empty? known) (str n " pairs fit; add one more for a held-out error")
-             :else (str n " pairs. Held-out error median " (fmt median) " px, max " (fmt mx)
-                        " px (pair " (inc worst) ")"
-                        (if (< mx gate-px)
-                          (str ", under the " gate-px " px match gate.")
-                          (str ": over the " gate-px " px match gate; move or delete that pair."))))}))
+             :else (let [named? (>= n name-worst-from)]
+                     (str n " pairs. Held-out error median " (fmt median) " px, max " (fmt mx) " px"
+                          (when named? (str " (pair " (inc worst) ")"))
+                          (cond
+                            (< mx gate-px) (str ", under the " gate-px " px match gate.")
+                            named? (str ": over the " gate-px " px match gate; move or delete that pair.")
+                            :else (str ": over the " gate-px " px match gate. With under " name-worst-from
+                                       " pairs any of them may be the one that is off; check each, or add pairs.")))))}))

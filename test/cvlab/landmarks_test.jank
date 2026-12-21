@@ -55,6 +55,11 @@
       (check "its error is about the shift" (near? (nth errs 5) 40.0 15.0))
       (check "the others stay under the gate" (every? (fn [e] (< e 35)) (concat (subvec errs 0 5) (subvec errs 6))))
       (check "text names it and the gate" (re-find #"pair 6\): over the 35 px" (:text s))))
+    ;; Five pairs, one off: over the gate, but no pair is named.
+    (let [bad (assoc-in pairs [4 2] (+ 40 (get-in pairs [4 2])))
+          s (lm/summary (subvec bad 0 5) 35)]
+      (check "few pairs: over the gate" (re-find #"over the 35 px" (:text s)))
+      (check "few pairs: no pair named" (and (nil? (:worst s)) (not (re-find #"\(pair" (:text s))))))
     (check "good pairs are under the gate" (re-find #"under the 35 px" (:text (lm/summary pairs 35))))
     (check "summary for three pairs" (re-find #"3 pairs; fusion needs 4" (:text (lm/summary (subvec pairs 0 3) 35))))
     (check "summary for four" (re-find #"add one more" (:text (lm/summary (subvec pairs 0 4) 35)))))
