@@ -1,0 +1,26 @@
+(ns cvlab.tracker-bench
+  "Tracker cost on recorded observations, no video and no detector.
+   Reading the file and traffic/advance are timed separately.
+
+   bb run tracker-bench traffic.edn fnn out.edn [frames]"
+  (:require [cvlab.replay :as replay] [cvlab.traffic :as traffic] [cvlab.vision :as cv]))
+
+(defn- now-ms [] (* 1000.0 (cv/now-seconds)))
+
+(defn -main [& [config-path camera path n]]
+  (let [config (get (read-string (slurp config-path)) (keyword camera))
+        t0 (now-ms)
+        all (replay/observations path)
+        xs (if n (vec (take (parse-long n) all)) all)
+        t1 (now-ms)
+        objects (/ (reduce + (map (comp count :objects) xs)) (double (max 1 (count xs))))
+        times (atom [])
+        state (reduce (fn [s o] (let [t (now-ms) r (traffic/advance s o config)]
+                                  (swap! times conj (- (now-ms) t)) r))
+                      {} xs)
+        t2 (now-ms)
+        ms (vec (sort @times))
+        p (fn [q] (nth ms (min (dec (count ms)) (int (* q (count ms))))))]
+    (println (format "frames {} objects/frame {:.1f}  read {:.0f} ms  advance {:.0f} ms  per frame p50 {:.1f} p95 {:.1f} max {:.1f} ms"
+                     (count xs) objects (- t1 t0) (- t2 t1) (p 0.5) (p 0.95) (last ms)))
+    (println "totals" (pr-str (:totals state)))))

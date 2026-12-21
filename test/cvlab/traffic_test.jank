@@ -23,6 +23,27 @@
     (let [reversed (:latest (replay [(sample 0 42) (sample 200 47) (sample 400 44)]))
           id (:local-id (first (:objects reversed)))]
       (check (= {id id} (fusion/matches reversed reversed matrix 35))))
+    ;; A crowd: 400 people on a grid, 200 ms apart, each moving 0.004 per frame.
+    ;; Every one keeps its id, a different class at the same spot is a new
+    ;; track, and two equally close tracks go to the lower id.
+    (let [person (fn [i dx] (let [x (+ 0.02 (* 0.045 (mod i 20)) dx) y (+ 0.02 (* 0.045 (quot i 20)))]
+                              {:class :person :center [x y] :anchor [x y]}))
+          at (fn [t dx] {:acquired-ms t :objects (mapv #(person % dx) (range 400))})
+          s1 (traffic/advance {} (at 0 0.0) {})
+          s2 (traffic/advance s1 (at 200 0.004) {})
+          s3 (traffic/advance s2 (at 400 0.008) {})
+          ids (fn [s] (mapv :local-id (:objects (:latest s))))]
+      (check (= (range 1 401) (ids s1)))
+      (check (= (ids s1) (ids s3)))
+      (check (= 400 (count (:tracks s3))))
+      (let [car (assoc (person 0 0.0) :class :car)
+            s (traffic/advance s1 {:acquired-ms 200 :objects [car]} {})]
+        (check (= [401] (ids s))))
+      (let [a {:class :bus :center [0.5 0.5] :anchor [0.5 0.5]}
+            b (assoc a :center [0.75 0.5])
+            s (traffic/advance {} {:acquired-ms 0 :objects [a b]} {})
+            mid (assoc a :center [0.625 0.5])]
+        (check (= [1] (ids (traffic/advance s {:acquired-ms 800 :objects [mid]} {}))))))
     (check (empty? (traffic/prepare (:objects frame) size [zone])))
     (check (= {1 1} (:pairs (fusion/aligned [frame] [(assoc frame :acquired-ms 20400)] 20000 matrix))))
     (check (nil? (fusion/aligned [frame] [(assoc frame :calibrated? false)] 0 matrix)))

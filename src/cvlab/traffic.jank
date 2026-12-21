@@ -19,13 +19,48 @@
 (defn distance [[x y] [a b]]
   (let [dx (- x a) dy (- y b)] (cpp/std.sqrt (cpp/cast cpp/double (+ (* dx dx) (* dy dy))))))
 
-(defn- nearest [tracks o t]
-  (first (sort-by first
-           (for [[id old] tracks :when (= (:class old) (:class o))
-                 :let [dt (/ (- t (:t old)) 1000.0)
-                       predicted (mapv + (:center old) (mapv #(* dt %) (:velocity old)))
-                       d (distance predicted (:center o))]
-                 :when (< d (+ 0.025 (* 0.25 dt)))] [d id]))))
+(def ^:private cell-size 0.05)
+
+;; Truncation toward zero merges the cells around 0, which only adds
+;; candidates. It never separates two points: the function never decreases.
+(defn- cell-of [v] (int (/ v cell-size)))
+
+(defn- track-index
+  "Grid of the active tracks. A track is listed under its class in every cell
+   its match disc (predicted position, radius 0.025 + 0.25 s) can reach, so
+   an object only reads the one cell it is in: cost follows local density,
+   not the number of tracks."
+  [tracks t]
+  (reduce
+   (fn [index [id old]]
+     (let [dt (/ (- t (:t old)) 1000.0)
+           predicted (mapv + (:center old) (mapv #(* dt %) (:velocity old)))
+           r (+ 0.025 (* 0.25 dt))
+           entry [id predicted r]
+           [px py] predicted]
+       (reduce (fn [index k] (update index k (fnil conj []) entry))
+               index
+               (for [cx (range (cell-of (- px r)) (inc (cell-of (+ px r))))
+                     cy (range (cell-of (- py r)) (inc (cell-of (+ py r))))]
+                 [(:class old) cx cy]))))
+   {} tracks))
+
+(defn- nearest
+  "[distance id] of the closest unmatched track of o's class whose disc holds
+   o, else nil. Equal distances go to the lower id."
+  [index pool o]
+  (let [[cx cy] (:center o)]
+    (reduce (fn [best [id predicted r]]
+              (if (contains? pool id)
+                (let [d (distance predicted (:center o))]
+                  (if (and (< d r)
+                           (or (nil? best) (< d (first best))
+                               (and (= d (first best)) (< id (second best)))))
+                    [d id]
+                    best))
+                best))
+            nil
+            (get index [(:class o) (cell-of cx) (cell-of cy)]))))
 
 (defn- crossing [gate old o]
   (when old
@@ -37,16 +72,16 @@
 (defn advance [state {:keys [acquired-ms objects] :as obs} {:keys [gate zone]}]
   (let [t acquired-ms
         active (into {} (filter (fn [[_ o]] (<= 0 (- t (:t o)) 900)) (:tracks state)))]
-    (loop [left objects pool active next-id (:next-id state 1) seen [] totals (:totals state {})]
+    (loop [left objects pool active index (track-index active t) next-id (:next-id state 1) seen [] totals (:totals state {})]
       (if-let [o (first left)]
-        (let [[_ match] (nearest pool o t) id (or match next-id) old (get pool id)
+        (let [[_ match] (nearest index pool o) id (or match next-id) old (get pool id)
               dt (when old (max 1 (- t (:t old))))
               velocity (if old (mapv #(/ (* 1000.0 (- %1 %2)) dt) (:center o) (:center old)) [0 0])
               direction (when (and gate (not (:counted? old))) (crossing gate old o))
               track (assoc o :local-id id :t t :velocity velocity
                            :trail (vec (take-last 12 (conj (:trail old []) (:anchor o))))
                            :counted? (or (:counted? old) (some? direction)))]
-          (recur (next left) (dissoc pool id) (if match next-id (inc next-id)) (conj seen track)
+          (recur (next left) (dissoc pool id) index (if match next-id (inc next-id)) (conj seen track)
                  (if direction (update totals [(:class o) direction] (fnil inc 0)) totals)))
         {:tracks (into pool (map (juxt :local-id identity) seen)) :next-id next-id :totals totals
          :now (frequencies (map :class (if zone (filter #(inside? zone (:anchor %)) seen) seen)))
