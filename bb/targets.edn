@@ -39,4 +39,5 @@
  "qt.pairs-tab-test" {:ns cvlab.qt.pairs-tab-test :flavour :qt :success "^pairs page picks pairs, reports held-out error, sets the delay and saves$"}
  "windows-demo"     {:ns cvlab.qt.windows-demo  :flavour :qt}
  "qt.tabs-test"     {:ns cvlab.qt.tabs-test     :flavour :qt :success "^tabs switch pages, check exclusively and draw icons$"}
+ "qt.tabs-menu-test" {:ns cvlab.qt.tabs-menu-test :flavour :qt :success "^view menu switches pages$"}
  "qt.detect-test"   {:ns cvlab.qt.detect-test   :flavour :qt :success "^face detection step, overlays and errors passed$"}}

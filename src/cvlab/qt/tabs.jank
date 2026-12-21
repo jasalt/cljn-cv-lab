@@ -9,7 +9,10 @@
                                 [:scene \"Scene\" :scene scene-page]]))
      (tabs/select! t :scene)
 
-   The bar is hidden while there is only one page."
+   The bar is hidden while there is only one page. `install!` with
+   {:bar? false} makes no bar at all; `view-menu!` then puts the pages in a
+   View menu of a QMainWindow instead, which takes no height from the pages
+   (and none from the window on macOS, where the menu bar is the system's)."
   (:require [cljn-qt.core :as qt]
             [cljn-qt.native :as native]
             [cljn-qt.ui :as ui])
@@ -65,6 +68,11 @@
                                                                (cpp/double c#) (cpp/double e#)) 0.5 0.5)
                           nil)))))
 
+(native/defnative QMainWindow)
+(native/defnative QMenu)
+(native/defnative QAction)
+(native/defnative QMenuBar)
+
 (defn- paint-icon! [id kind]
   (let [commands (or (shapes kind) (throw (ex-info "cvlab.qt.tabs: unknown icon" {:kind kind})))]
     (native/with [b QPushButton id]
@@ -95,30 +103,34 @@
   "Put a switcher in `parent` (a widget with a vbox layout): the bar, then a
    stacked widget filling the rest. pages is a seq of [key text icon root]:
    `root` is an existing widget, made without a parent. Returns
-   {:pages id :bar id :buttons {key id} :keys [key ...]}."
-  [parent pages]
+   {:pages id :bar id :buttons {key id} :keys [key ...]}; with {:bar? false}
+   there is no bar: :bar is nil and :buttons empty."
+  [parent pages & [{:keys [bar?] :or {bar? true}}]]
   (let [stack (qt/make :QStackedWidget {:object-name "pages"})
         button (fn [index [k text _ _]]
                  [:QPushButton {:id k :object-name (str "tab-" (name k)) :text text :auto-exclusive true
                                 :checkable true :checked (zero? index)
                                 :on {:clicked (fn [] (qt/set! stack :current-index index))}}])
         {bar :root ids :ids}
-        (ui/build (into [:QWidget {:object-name "tab-bar" :layout [:hbox {:margins 0 :spacing 0}]}
-                         [:QWidget {:stretch 1}]]
-                        (concat (map-indexed button pages) [[:QWidget {:stretch 1}]]))
-                  parent)]
-    (doseq [[k _ icon _] pages] (install-icon! (ids k) icon))
+        (when bar?
+          (ui/build (into [:QWidget {:object-name "tab-bar" :layout [:hbox {:margins 0 :spacing 0}]}
+                           [:QWidget {:stretch 1}]]
+                          (concat (map-indexed button pages) [[:QWidget {:stretch 1}]]))
+                    parent))
+        ids (or ids {})]
+    (doseq [[k _ icon _] pages :when (ids k)] (install-icon! (ids k) icon))
     ;; Equal segments: Qt pads short labels to a minimum width, so shorter
     ;; labels otherwise look wider than their text.
-    (let [width (reduce max (map #(:width (qt/get % :size-hint)) (vals ids)))]
-      (doseq [b (vals ids)] (qt/set! b :minimum-width width)))
+    (when (seq ids)
+      (let [width (reduce max (map #(:width (qt/get % :size-hint)) (vals ids)))]
+        (doseq [b (vals ids)] (qt/set! b :minimum-width width))))
     (qt/add! parent stack {:stretch 1})
     (doseq [[_ _ _ root] pages] (qt/add! stack root))
     (qt/on! stack :current-changed
             (fn [index]
               (doseq [[i [k]] (map-indexed vector pages)]
-                (let [b (ids k)] (when (qt/alive? b) (qt/set! b :checked (= i index)))))))
-    (when (< (count pages) 2) (qt/set! bar :visible false))
+                (when-let [b (ids k)] (when (qt/alive? b) (qt/set! b :checked (= i index)))))))
+    (when (and bar (< (count pages) 2)) (qt/set! bar :visible false))
     {:pages stack :bar bar :buttons ids :keys (mapv first pages)}))
 
 (defn select!
@@ -132,3 +144,35 @@
   "The key of the page showing."
   [{:keys [pages keys]}]
   (nth keys (qt/get pages :current-index)))
+
+(defn main-window!
+  "A QMainWindow with `central` (an existing widget, made without a parent)
+   as its central widget. Returns the window's id."
+  [title central]
+  (let [win (qt/make :QMainWindow {:window-title title})]
+    (native/with [w QMainWindow win, c QWidget central] (cpp/.setCentralWidget w c) nil)
+    win))
+
+(defn view-menu!
+  "Add a checkable \"View\" menu to the QMainWindow win with one action per
+   page of switcher (from `install!`), labelled by entries [[key text] ...].
+   Choosing an action shows the page; the check follows the page showing,
+   whoever switched it. Returns {:menu id :actions {key id}}."
+  [win switcher entries]
+  (let [menu (native/with [w QMainWindow win]
+               (cpp/.addMenu (cpp/.menuBar w) (cpp/cast cpp/QString (str "View"))))
+        actions (into {} (for [[k text] entries]
+                           [k (native/with [m QMenu menu]
+                                (cpp/.addAction m (cpp/cast cpp/QString (str text))))]))
+        sync! (fn []
+                (let [now (current switcher)]
+                  (doseq [[k a] actions] (when (qt/alive? a) (qt/set! a :checked (= k now))))))]
+    (qt/set! menu :object-name "view-menu")
+    (doseq [[k a] actions]
+      (qt/set! a :object-name (str "view-" (name k)))
+      (qt/set! a :checkable true)
+      (qt/on! a :triggered (fn [] (select! switcher k) (sync!))))
+    ;; Keyed, so the page switcher's own handler stays.
+    (qt/on! (:pages switcher) :current-changed :view-menu (fn [_] (sync!)))
+    (sync!)
+    {:menu menu :actions actions}))
