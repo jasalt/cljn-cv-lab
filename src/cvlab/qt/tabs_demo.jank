@@ -1,0 +1,44 @@
+(ns cvlab.qt.tabs-demo
+  "Hand-run demo of the tab switcher and canvas mouse input (no cameras).
+   Tab 'Scene': left-click adds a polygon point in image pixels (clicks in the
+   letterbox bars are ignored), right-click clears. Other tabs are empty
+   pages. Resize the window to see the points stay on the same image pixels."
+  (:require [cljn-qt.core :as qt]
+            [cvlab.qt.canvas :as canvas]
+            [cvlab.qt.tabs :as tabs]
+            [cvlab.scene :as scene]
+            [cvlab.vision :as cv]))
+
+(defn -main [& _]
+  (let [frame (cv/blank 640 480 40 60 90)
+        points (atom [])]
+    (try
+      (qt/run!
+        (fn []
+          (let [win (qt/make :QWidget {:window-title "cvlab tabs demo" :layout :vbox})
+                scene-page (qt/make :QWidget {:layout :vbox})
+                status (qt/make :QLabel {:text "Left-click: add point. Right-click: clear."} scene-page)
+                draw (fn [_ w h]
+                       (let [{:keys [scale x y]} (scene/fit 640 480 w h)
+                             pts (mapv (fn [[px py]] [(+ x (* scale px)) (+ y (* scale py))]) @points)]
+                         (cond-> [[:background "#101010"] [:image frame]]
+                           (> (count pts) 1) (conj [:polyline "#ffcc00" 2 (conj pts (first pts))])
+                           (seq pts) (into (for [[px py] pts] [:polyline "#00e5ff" 6 [[(- px 3) py] [(+ px 3) py]]])))))
+                c (canvas/make draw {:minimum-size {:width 480 :height 360} :stretch 1} scene-page)]
+            (canvas/on-mouse! c
+              (fn [{:keys [kind button point]}]
+                (when (= kind :press)
+                  (cond
+                    (= button :right) (do (reset! points []) (qt/set! status :text "Cleared."))
+                    (and (= button :left) point)
+                    (do (swap! points conj point)
+                        (qt/set! status :text (format "Point {} at image pixel ({:.1f}, {:.1f})"
+                                                      (count @points) (double (first point)) (double (second point)))))
+                    (= button :left) (qt/set! status :text "Click is outside the image (letterbox bar)."))
+                  (canvas/update! c))))
+            (tabs/install! win [[:scene "Scene" :scene scene-page]
+                                [:label "Label" :label (qt/make :QLabel {:text "Label page (placeholder)"})]
+                                [:settings "Settings" :settings (qt/make :QLabel {:text "Settings page (placeholder)"})]])
+            (qt/set! win :size {:width 640 :height 520})
+            (qt/show! win))))
+      (finally (cv/release! frame)))))
