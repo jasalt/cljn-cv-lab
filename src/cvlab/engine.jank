@@ -113,7 +113,8 @@
     (let [d (buffer-ms ctx) now (now-ms)
           due (swap-out! queue (fn [s] (po/take-due s now d)))
           state @queue]
-      (swap! (:state ctx) assoc :buffered (count (:items state)))
+      (swap! (:state ctx) assoc :buffered (count (:items state))
+             :buffer-level-ms (po/level-ms state) :play-rate (:rate state) :buffer-skips (:skips state))
       (if-let [v (peek due)]
         (do (doseq [x (pop due)] (cv/release! (:frame x)))
             ;; Stamp on the even media timeline, not the burst arrival.
@@ -148,8 +149,7 @@
             (when v (count-grab! ctx window))
             (cond (nil? v) (cv/sleep-ms 100)
                   live? (let [d (buffer-ms ctx)
-                              ;; Room for the delay plus a burst.
-                              cap (+ 60 (quot (* d 45) 1000))
+                              cap (po/max-items d)
                               dropped (swap-out! queue (fn [s] (po/enqueue s (assoc v :pts (get-in v [:stamp :source-ms])) (now-ms) d cap)))]
                           (doseq [x dropped] (cv/release! (:frame x))))
                   :else (do (process! ctx worker v)

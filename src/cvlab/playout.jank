@@ -1,68 +1,116 @@
 (ns cvlab.playout
-  "Even playout of a bursty live stream. YouTube live HLS delivers about 1.5 s
-   of frames at once every 1.5-2 s (measured on the FNN feed), while each
-   frame's media time steps evenly by 33.3 ms. With a delay of d ms, a frame
-   with media time pts is due at
+  "Even playout of a bursty live stream, by media time.
 
-     base + pts + d
+   YouTube live HLS delivers ~1.5 s of frames at once every ~2 s, and its
+   media clock runs fast against ours: 93.7 s of media in 90.4 s on the FNN
+   feed, frames arriving up to 5.8 s ahead of their media time. A fixed
+   delay therefore fills up without bound. Instead a play clock runs over
+   media time at a rate that keeps the buffer near the target d:
 
-   where base maps media time to the wall clock (ms). base is set by the
-   first frame (its arrival), and reset whenever a frame arrives too late to
-   be played on time or media time jumps (a reset or a skip), so the buffer
-   refills to d. Each frame keeps the base it arrived under, so a reset
-   doesn't move frames already queued. A delay of 0 plays every frame as soon as it arrives (no
-   pacing). The delay can change at any time: every queued frame's due time
-   moves with it.
+     rate = clamp(1 + gain * (level - d) / d, min-rate, max-rate)
+
+   where level is the media span queued (newest pts - oldest pts). Playback
+   starts (and restarts after running dry) once level reaches d. When level
+   exceeds d + skip-over-ms it jumps ahead to leave d queued. Frames whose pts
+   the play clock has passed are due; frames without pts are due at once.
+   With d 0 everything queued is due (no pacing).
+
+   Replaying a logged 90 s FNN arrival log, d 2000 and 3000: no stall over
+   100 ms, 3-4 skips, rate over 1.02 for 7-14% of the time
+   (target/onnx/playout_sim.py). A fixed delay of 3250 ms: 35 stalls.
 
    Pure data; the engine holds it in an atom.
-     {:items [{:pts ms-or-nil ::base ms ...} ...] :base ms-or-nil :last-pts ms-or-nil}")
+     {:items [...] :play pts-or-nil :at wall-ms :rate r :skips n :last-pts pts}")
+
+(def gain 0.5)
+(def min-rate 0.95)
+(def max-rate 1.05)
+(def skip-over-ms 1500)
 
 (def max-jump-ms
-  "A media-time step larger than this (or backwards) re-anchors."
+  "A media-time step larger than this (or backwards) restarts playout."
   10000)
 
-(defn start [] {:items [] :base nil :last-pts nil})
+(defn start [] {:items [] :play nil :at nil :rate 1.0 :skips 0 :last-pts nil})
 
-(defn due-ms
-  "Wall time (ms) a queued item is due at with delay d, or nil (no media
-   time: due at once)."
-  [{::keys [base] :keys [pts]} d]
-  (when (and base pts) (+ base pts d)))
+(defn- timed [items] (filter :pts items))
 
-(defn media-wall-ms
-  "Wall time of a queued item on the evenly spaced timeline (without the
-   delay), for stamps; nil without media time."
-  [{::keys [base] :keys [pts]}]
-  (when (and base pts) (+ base pts)))
+(defn level-ms
+  "Media span queued, ms."
+  [{:keys [items]}]
+  (let [ps (map :pts (timed items))]
+    (if (seq ps) (- (last ps) (first ps)) 0)))
+
+(defn max-items
+  "Queue cap for delay d at ~30 fps: the target, the skip margin and a burst."
+  [d]
+  (+ 60 (quot (* 30 (+ d skip-over-ms)) 1000)))
 
 (defn enqueue
-  "Add item, arrived at wall time now. Returns [state dropped]: dropped are
-   items pushed out (oldest first) when more than max-items are queued, for
-   the caller to release."
+  "Add item, arrived at wall time now (ms). Returns [state dropped]: items
+   pushed out, for the caller to release: the oldest beyond max-items, or
+   all queued ones when media time jumps (a reset or a skip in the stream)."
   [state item now d max-items]
-  (let [{:keys [base last-pts]} state
+  (let [{:keys [last-pts]} state
         pts (:pts item)
         jump? (and pts last-pts (or (< pts last-pts) (> (- pts last-pts) max-jump-ms)))
-        late? (and pts base (pos? d) (< (+ base pts d) now))
-        base (cond (nil? pts) base
-                   (or (nil? base) jump? late?) (- now pts)
-                   :else base)
-        items (conj (:items state) (if (and pts base) (assoc item ::base base) item))
+        [state flushed] (if jump?
+                          [(assoc state :items [] :play nil) (:items state)]
+                          [state []])
+        items (conj (:items state) item)
         over (max 0 (- (count items) max-items))]
-    [(assoc state :items (subvec items over) :base base :last-pts (or pts last-pts))
-     (subvec items 0 over)]))
+    [(assoc state :items (subvec items over) :last-pts (or pts last-pts))
+     (into flushed (subvec items 0 over))]))
+
+(defn- advance [state now d]
+  (let [{:keys [play at items]} state
+        level (level-ms state)]
+    (cond
+      (empty? (timed items)) (assoc state :play nil :at now :rate 1.0)
+      (nil? play) (if (>= level d)
+                    (assoc state :play (:pts (first (timed items))) :at now :rate 1.0)
+                    (assoc state :at now))
+      (> level (+ d skip-over-ms))
+      (let [newest (:pts (last (timed items)))
+            target (- newest d)
+            keep (vec (drop-while (fn [i] (and (:pts i) (< (:pts i) target))) items))]
+        ;; Skipped frames are still due (now), so the caller releases them.
+        (assoc state :play (dec (:pts (first (timed keep)))) :at now :skips (inc (:skips state))
+               :skipped (subvec items 0 (- (count items) (count keep)))
+               :items keep :rate 1.0))
+      :else (let [rate (max min-rate (min max-rate (+ 1.0 (/ (* gain (- level d)) (double d)))))]
+              (assoc state :play (+ play (* rate (- now at))) :at now :rate rate)))))
 
 (defn take-due
-  "Split off the items due at wall time now with delay d: [state due]. With
-   d 0, or for items without media time, everything queued is due."
+  "[state due]: the items due at wall time now (ms) with delay d, oldest
+   first. Each timed item gets ::wall-ms, the wall time its pts maps to on
+   the play clock minus d: an evenly spaced arrival estimate for stamps."
   [state now d]
-  (let [items (:items state)
-        due? (fn [item] (or (zero? d) (let [t (due-ms item d)] (or (nil? t) (<= t now)))))
-        n (count (take-while due? items))]
-    [(assoc state :items (subvec items n)) (subvec items 0 n)]))
+  (if (zero? d)
+    [(assoc state :items [] :play nil :rate 1.0) (:items state)]
+    (let [state (advance (dissoc state :skipped) now d)
+          {:keys [play items skipped]} state
+          due? (fn [i] (or (nil? (:pts i)) (and play (<= (:pts i) play))))
+          n (count (take-while due? items))
+          stamp (fn [i] (if (and play (:pts i)) (assoc i ::wall-ms (- now (- play (:pts i)) d)) i))
+          due (into (vec skipped) (map stamp) (subvec items 0 n))
+          left (subvec items n)
+          ;; Ran dry: wait for the buffer to refill to d.
+          state (if (and play (empty? (timed left)) (seq due)) (assoc state :play nil) state)]
+      [(-> state (assoc :items left) (dissoc :skipped)) due])))
+
+(defn media-wall-ms
+  "The stamp take-due gave item, or nil."
+  [item]
+  (::wall-ms item))
 
 (defn wait-ms
-  "How long until the next queued item is due (ms), or nil when none is queued."
+  "How long until the next queued item is due (ms), or nil while none is
+   queued or the buffer is refilling."
   [state now d]
-  (when-let [item (first (:items state))]
-    (max 0 (- (or (due-ms item d) now) now))))
+  (let [{:keys [play rate]} state]
+    (when-let [item (first (:items state))]
+      (cond (zero? d) 0
+            (nil? (:pts item)) 0
+            (nil? play) nil
+            :else (max 0 (/ (- (:pts item) play) (double rate)))))))

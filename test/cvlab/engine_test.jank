@@ -99,18 +99,19 @@
         (finally (engine/shutdown! ctx))))
     (check "sources closed" (zero? (cv/open-count)))
     ;; Playout buffer: a file read as a live source arrives as one burst (it
-    ;; reads as fast as it can); with a delay, frames are shown at the
-    ;; file's 10 fps, not all at once, and stamps follow media time.
+    ;; reads as fast as it can): 2.9 s of media at once, over the 2 s target,
+    ;; so playback starts at once but runs at about the file's 10 fps
+    ;; (within the 5% rate adjustment), not all at once.
     (let [video (str "target/engine-buffer.avi")
           _ (cv/write-test-video! video {:width 64 :height 48 :frames 30 :fps 10})
-          delay (atom 1000)
+          delay (atom 2000)
           seen (atom [])
           ctx (engine/make {:timestamps? true :buffer-ms delay
                             :process (fn [m stamp] (swap! seen conj [(cv/now-seconds) (:acquired-ms stamp)]) m)})]
       (try
         (engine/start! ctx {:kind :file :path video :live? true :loop? false})
         (cv/sleep-ms 700)
-        (check "nothing shown before the delay" (empty? @seen))
+        (check (str "not all shown at once: " (count @seen) " after 700 ms") (< (count @seen) 15))
         (check "frames wait in the buffer" (pos? (or (:buffered @(:state ctx)) 0)))
         (until! "buffered frames come out" #(>= (count @seen) 10))
         (let [[[t0 s0] & more] @seen [t9 s9] (nth @seen 9)
