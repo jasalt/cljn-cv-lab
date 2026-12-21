@@ -110,12 +110,14 @@
 (defn object-shape [{:keys [class] :as o}]
   (assoc o :kind :rect :label (name class) :color (get object-colors class)))
 
-(defmethod annotate :objects [img {:keys [size conf model dir]}]
+(defmethod annotate :objects [img {:keys [size conf model dir classes]}]
+  ;; :classes :visdrone selects the id map of VisDrone-trained packages.
   (mapv object-shape
         (cv/detect-objects img (cond-> {:input-width (* 32 (or size 20))
                                         :min-confidence (/ (or conf 25) 100.0)}
                                  model (assoc :model model)
-                                 dir (assoc :dir dir)))))
+                                 dir (assoc :dir dir)
+                                 (= :visdrone classes) (assoc :classes cv/visdrone-classes)))))
 
 (defn run
   "Run the enabled steps over img. Returns {:frame handle :shapes [...] :objects [...]}, with one inference per detector.
