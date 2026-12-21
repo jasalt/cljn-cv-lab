@@ -53,6 +53,9 @@
               (qt/set! (find-widget "buffer-ms") :value 2500)
               (check "buffer box sets the playout delay" (= 2500 @app/buffer-ms))
               (qt/set! (find-widget "buffer-ms") :value 0)
+              (check "both inputs on by default"
+                     (and (qt/get (find-widget "input-fnn") :checked) (qt/get (find-widget "input-ann") :checked)
+                          (= 2 (cv/open-count))))
               (check "label button enabled with :recording" (qt/get (find-widget "label-fnn") :enabled))
               (check "label button disabled without :recording" (not (qt/get (find-widget "label-ann") :enabled)))
               (t/click! (find-widget "label-fnn")))
@@ -154,6 +157,27 @@
               (t/click! (find-widget "analysis-fusion")))
             (fn []
               (check "fusion back on" (some? @app/fusion))
+              ;; Switch ann off: its source closes, fnn keeps running.
+              (t/click! (find-widget "input-ann")))
+            (fn []
+              (let [fnn (:fnn @contexts) ann (:ann @contexts) n (:frames @(:state fnn))]
+                (check "ann stopped" (zero? (:active @(:state ann))))
+                ;; The reopened label window still holds its recording.
+                (check "ann source released" (= 2 (cv/open-count)))
+                (check "ann picture dropped" (nil? @(:current ann)))
+                (check "ann says so" (= "Input stopped" (qt/get (:label ann) :text)))
+                (check "ann reconnect disabled" (not (qt/get (:reconnect ann) :enabled)))
+                (check "fnn still running" (and (= 1 (:active @(:state fnn))) (pos? n)))
+                (t/click! (find-widget "input-fnn"))))
+            (fn []
+              (check "fnn stopped too" (and (zero? (:active @(:state (:fnn @contexts)))) (= 1 (cv/open-count))))
+              (t/click! (find-widget "input-ann"))
+              (t/click! (find-widget "input-fnn")))
+            (fn []
+              (check "both back on" (and (= 3 (cv/open-count)) (= 1 (:active @(:state (:ann @contexts))))
+                                         (= 1 (:active @(:state (:fnn @contexts))))
+                                         (qt/get (:reconnect (:ann @contexts)) :enabled)))
+              (check "ann shows a picture again" (some? @(:current (:ann @contexts))))
               (qt/invoke! (:win @app/switcher) :close))
             (fn []
               (check "closing the main window closes the label window" (empty? @app/labelers))))))

@@ -44,7 +44,9 @@
         ctx (engine/make {:timestamps? true :retry (:retry config {}) :buffer-ms buffer-ms
                           :make-process #(traffic/processor camera config-atom history % analysis)})
         title (name camera)
-        _ (qt/make :QLabel {:text title} column)
+        ;; The title is also the input's switch: unticked stops the source.
+        input (qt/make :QCheckBox {:text title :checked true :object-name (str "input-" title)
+                                   :tool-tip "Stop or start this video input"} column)
         view (canvas/make (fn [_ w h] (draw ctx config-atom w h))
                           {:object-name title :minimum-size {:width 320 :height 240} :stretch 1} column)
         label (qt/make :QLabel {:word-wrap true} column)
@@ -52,24 +54,38 @@
         label-button (qt/make :QPushButton {:text "Label recording..." :object-name (str "label-" title)
                                             :enabled (boolean (:recording config))
                                             :tool-tip "Set :recording to a video path in this camera's config"} column)
+        on? (atom true)
         start (fn []
                 (when (zero? (:active @(:state ctx)))
                   (engine/start! ctx (:source config))))]
-    (qt/on! retry :clicked
-            (fn []
-              (engine/cancel! ctx)
-              (engine/drop-current! ctx)
-              (reset! history {})
-              (qt/set! retry :enabled false)
-              (letfn [(restart []
-                        (when (qt/alive? retry)
-                          (if (pos? (:active @(:state ctx)))
-                            (do (engine/cancel! ctx) (qt/later! 100 restart))
-                            (do (start) (qt/set! retry :enabled true)))))]
-                (restart))))
+    ;; Stop the source, then start it when `wanted` says so; the old worker
+    ;; may take a moment to end, so poll like Reconnect does.
+    (letfn [(restart [wanted]
+              (when (and (qt/alive? retry) (= wanted @on?))
+                (if (pos? (:active @(:state ctx)))
+                  (do (engine/cancel! ctx) (qt/later! 100 #(restart wanted)))
+                  (do (start) (qt/set! retry :enabled true)))))]
+      (qt/on! retry :clicked
+              (fn []
+                (engine/cancel! ctx)
+                (engine/drop-current! ctx)
+                (reset! history {})
+                (qt/set! retry :enabled false)
+                (restart true)))
+      (qt/on! input :toggled
+              (fn [on]
+                (reset! on? (boolean on))
+                (engine/cancel! ctx)
+                (engine/drop-current! ctx)
+                (reset! history {})
+                (qt/set! retry :enabled (boolean on))
+                (if on
+                  (do (qt/set! label :text "Starting...") (restart true))
+                  (do (qt/set! label :text "Input stopped")
+                      (canvas/update! view))))))
     (engine/set-notify! ctx
       #(qt/later! 0 (fn []
-                     (when (and (qt/alive? view) (engine/take-latest! ctx))
+                     (when (and (qt/alive? view) @on? (engine/take-latest! ctx))
                        (canvas/update! view)
                        (let [s @(:state ctx) result @(:current ctx)]
                          (qt/set! label :text
@@ -88,7 +104,7 @@
                                                        (not (:calibrated? (:observation result))) "  Uncalibrated"))))))))))
     (qt/on! label-button :clicked (fn [] (on-label camera)))
     (start)
-    (assoc ctx :history history)))
+    (assoc ctx :history history :input-on? on? :label label :reconnect retry)))
 
 (defonce fusion (atom nil))
 
