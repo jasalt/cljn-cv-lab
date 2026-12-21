@@ -306,7 +306,8 @@ back. Export with Ultralytics, one file per size, fp16 (fp32 is 3-5x slower on
 the Neural Engine): `YOLO("yolo11s.pt").export(format="coreml", imgsz=960,
 half=True)`, then move it to the models directory. Each (directory, model) loads
 once with its own lock, so a `@ne` and a `@gpu` model run in parallel (one feed
-each: `bb run coreml-bench <video> 40 <model@ne> <model@gpu>`).
+each: `bb run coreml-bench <video> 40 <model@ne> <model@gpu>`; add `dump=<dir>`
+to write each model's boxes to `<dir>/<model>.edn`).
 
 Under nono the Neural Engine needs the `pi-ane` profile; without it, or if the
 compiled model sits where the ANE compiler service cannot read it, Core ML

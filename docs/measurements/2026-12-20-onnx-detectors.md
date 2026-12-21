@@ -103,4 +103,22 @@ Same cycle, labels, tracker and matching rule. Core ML fp16, every third frame, 
 
 Native and Python differ by one event, which is noise at n=10 (the pipeline differs: per-class NMS, bilinear letterbox). The false events are 119.0 s `-` truck and 197.0 s `+` car, the same as the Python run: tracker double counts, not detector misses. One missed label (196.5 s). Replay speed: 2310 frames (stride 3) in 61 s, about 38 fps including tracking and decode, on `@ne` alone.
 
-Still unmeasured: daytime and rain, the two feeds at once through the traffic window, and crowd models (`12o`).
+Still unmeasured: rain, the two feeds at once through the traffic window, and crowd models (`12o`).
+
+## Both live feeds, daytime (2026-12-21 16:10 JST)
+
+`bb record traffic.edn 120` recorded both cameras at the same time (`target/recordings/live-20261221-0910`, 1280×720, dry, late afternoon, full scramble crowds). Native `coreml-bench`: 120 frames one second apart, conf 0.25, `dump=<dir>` writes the boxes.
+
+| Feed | Detector | p50 | fps | person | car | bus | truck | all/frame |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| ANN | YOLOv4-tiny 640 | 18.0 ms | 55 | 11.2 | 2.4 | 1.0 | 0.1 | 14.8 |
+| ANN | YOLO11s fp16 960 @ne | 23.8 ms | 42 | 16.2 | 4.0 | 1.1 | 0.2 | 21.7 |
+| FNN | YOLOv4-tiny 640 | 18.0 ms | 55 | 1.1 | 5.1 | 0.6 | 0.3 | 7.2 |
+| FNN | YOLO11s fp16 960 @ne | 23.8 ms | 42 | 8.9 | 10.7 | 3.5 | 0.3 | 23.5 |
+
+- **Two engines, two feeds.** One process ran FNN on `@ne` while another ran ANN on `@gpu`, with 200 frames each. They took 23.8 and 26.4 ms, the same as each runs alone. On 40 ANN frames, `@gpu` alone took 26.6 ms and `@ne` 23.7 ms. Both together in one process gave 37.8 + 42.1 fps.
+- **The CPU detector does slow the Neural Engine.** With YOLOv4-tiny on the CPU in parallel, `@ne` dropped from 23.8 ms to 28.0 ms p50 (34.7 ms p95). Tiny was barely affected (19.4 ms). Next to `@gpu` (5 ANN frames), tiny and YOLO11s both kept their solo speed: 18.5 and 27.2 ms. Of the pairings measured, GPU+NE and tiny+GPU are clean; tiny+NE costs NE about 4 ms.
+- **Spot check of false positives, one overlay per feed** (the frame with the most YOLO11s people). This is not a labeled count.
+  - On ANN (street level) both detectors find people. YOLO11s adds the near and middle rows that tiny misses, and drops tiny's false positive on a printed face poster. YOLO11s split one bus into one box; tiny gave two overlapping bus boxes. Neither model reaches the dense far crowd, a few hundred people.
+  - On FNN (elevated, people about 15–25 px tall), tiny found 1 person and 5 cars. YOLO11s found 21 people, all on isolated pedestrians in the open middle of the crossing; I saw no false positives. It found nothing inside the dense crowds on the corners. It also found 10 cars, most of them real cars along the top and right roads, though one box in the middle of the lower crossing looks wrong. But it labels the **guard rail and the turning area as buses**, with 2 of its 4 bus boxes large and wrong. Before counting on FNN, a bus mask or a minimum-overlap rule is needed around the lower curve.
+- So in daylight YOLO11s is a usable sparse-pedestrian detector on both feeds. Dense crowds still need a density or crowd model (`12o`), as with the rainy still.
