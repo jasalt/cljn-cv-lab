@@ -1,7 +1,8 @@
 (ns cvlab.qt.traffic
   (:require [cljn-qt.core :as qt] [cvlab.qt.canvas :as canvas]
             [cvlab.engine :as engine] [cvlab.traffic :as traffic] [cvlab.fusion :as fusion]
-            [cvlab.vision :as cv] [cvlab.scene :as scene] [cvlab.view-model :as vm]))
+            [cvlab.vision :as cv] [cvlab.scene :as scene] [cvlab.view-model :as vm]
+            [cvlab.qt.tabs :as tabs]))
 
 (def demo {:fnn {:source engine/default-source} :ann {:source engine/default-source}})
 
@@ -63,11 +64,18 @@
 
 (defonce fusion (atom nil))
 
+;; The page switcher of the open window (for tests and the REPL).
+(defonce switcher (atom nil))
+
 (defn ui [config contexts]
   (let [matrix (when (:pairs config) (cv/homography (:pairs config)))
         win (qt/make :QWidget {:window-title "Shibuya traffic" :layout :vbox})
-        row (qt/make :QWidget {:layout :hbox :stretch 1} win)
-        status (qt/make :QLabel {:text "Local counts only"} win)]
+        ;; The live page is parentless until the switcher adopts it.
+        live (qt/make :QWidget {:layout :vbox :object-name "live-page"})
+        row (qt/make :QWidget {:layout :hbox :stretch 1} live)
+        status (qt/make :QLabel {:text "Local counts only"} live)
+        pages (tabs/install! win [[:live "Live" :live live]])]
+    (reset! switcher pages)
     (doseq [camera [:fnn :ann]] (swap! contexts assoc camera (pane! row camera (camera config))))
     (when matrix
       (reset! fusion
@@ -80,6 +88,7 @@
 (defn shutdown! [contexts]
   (some-> @fusion fusion/stop!)
   (reset! fusion nil)
+  (reset! switcher nil)
   (doseq [ctx (vals @contexts)] (engine/cancel! ctx))
   (doseq [ctx (vals @contexts)] (engine/shutdown! ctx)))
 
