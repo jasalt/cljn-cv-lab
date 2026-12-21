@@ -1,0 +1,66 @@
+(ns cvlab.playout
+  "Even playout of a bursty live stream. YouTube live HLS delivers about 1.5 s
+   of frames at once every 1.5-2 s (measured on the FNN feed), while each
+   frame's media time steps evenly by 33.3 ms. With a delay of d ms, a frame
+   with media time pts is due at
+
+     base + pts + d
+
+   where base maps media time to the wall clock (ms). base is set by the
+   first frame (its arrival), and reset whenever a frame arrives too late to
+   be played on time or media time jumps (a reset or a skip), so the buffer
+   refills to d. A delay of 0 plays every frame as soon as it arrives (no
+   pacing). The delay can change at any time: every queued frame's due time
+   moves with it.
+
+   Pure data; the engine holds it in an atom.
+     {:items [{:pts ms-or-nil ...} ...] :base ms-or-nil :last-pts ms-or-nil}")
+
+(def max-jump-ms
+  "A media-time step larger than this (or backwards) re-anchors."
+  10000)
+
+(defn start [] {:items [] :base nil :last-pts nil})
+
+(defn due-ms
+  "Wall time (ms) item is due at with delay d, or nil (no media time or no
+   anchor: due at once)."
+  [{:keys [base]} {:keys [pts]} d]
+  (when (and base pts) (+ base pts d)))
+
+(defn media-wall-ms
+  "Wall time on the evenly spaced timeline (without the delay), for stamps."
+  [{:keys [base]} {:keys [pts]}]
+  (when (and base pts) (+ base pts)))
+
+(defn enqueue
+  "Add item, arrived at wall time now. Returns [state dropped]: dropped are
+   items pushed out (oldest first) when more than max-items are queued, for
+   the caller to release."
+  [state item now d max-items]
+  (let [{:keys [base last-pts]} state
+        pts (:pts item)
+        jump? (and pts last-pts (or (< pts last-pts) (> (- pts last-pts) max-jump-ms)))
+        late? (and pts base (pos? d) (< (+ base pts d) now))
+        base (cond (nil? pts) base
+                   (or (nil? base) jump? late?) (- now pts)
+                   :else base)
+        items (conj (:items state) item)
+        over (max 0 (- (count items) max-items))]
+    [(assoc state :items (subvec items over) :base base :last-pts (or pts last-pts))
+     (subvec items 0 over)]))
+
+(defn take-due
+  "Split off the items due at wall time now with delay d: [state due]. With
+   d 0, or for items without media time, everything queued is due."
+  [state now d]
+  (let [items (:items state)
+        due? (fn [item] (or (zero? d) (let [t (due-ms state item d)] (or (nil? t) (<= t now)))))
+        n (count (take-while due? items))]
+    [(assoc state :items (subvec items n)) (subvec items 0 n)]))
+
+(defn wait-ms
+  "How long until the next queued item is due (ms), or nil when none is queued."
+  [state now d]
+  (when-let [item (first (:items state))]
+    (max 0 (- (or (due-ms state item d) now) now))))

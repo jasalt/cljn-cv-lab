@@ -1,0 +1,61 @@
+(ns cvlab.playout-test
+  (:require [cvlab.playout :as po]))
+
+(defonce failures (atom []))
+(defn- check [label ok] (when-not ok (swap! failures conj label)) ok)
+
+(defn- feed
+  "Enqueue frames [arrival-ms pts] in order; returns the state."
+  [s frames d]
+  (reduce (fn [s [now pts]] (first (po/enqueue s {:pts pts :id pts} now d 1000))) s frames))
+
+(defn- ids [items] (mapv :id items))
+
+(defn -main [& _]
+  ;; A burst: 45 frames (1.5 s of media) arriving within 45 ms at t=1000.
+  (let [burst (for [i (range 45)] [(+ 1000 i) (* i 33.333)])
+        s (feed (po/start) burst 2000)]
+    (check "base from the first frame's arrival" (== 1000 (:base s)))
+    (check "nothing due before the delay" (empty? (second (po/take-due s 2999 2000))))
+    (let [[s2 due] (po/take-due s 3000 2000)]
+      (check "first frame due at arrival + delay" (and (= 1 (count due)) (== 0 (:id (first due)))))
+      (check "the rest stay queued" (= 44 (count (:items s2)))))
+    (let [[_ due] (po/take-due s 3500 2000)]
+      (check "frames come due evenly, one per 33 ms" (= 16 (count due))))
+    (check "wait until the next" (== 2000 (po/wait-ms s 1000 2000)))
+    (check "no wait when empty" (nil? (po/wait-ms (po/start) 0 2000)))
+    ;; Delay 0: everything queued is due now.
+    (check "delay 0 plays all at once" (= 45 (count (second (po/take-due s 1000 0)))))
+    ;; Changing the delay moves every due time.
+    ;; At 2000 with 500 ms: pts <= 500 is due (16 frames); with 2000 ms none.
+    (check "shorter delay: more due" (and (= 16 (count (second (po/take-due s 2000 500))))
+                                          (empty? (second (po/take-due s 2000 2000)))))
+    ;; Stamps follow media time, not the burst arrival.
+    (check "media wall time is evenly spaced"
+           (let [items (:items s)] (< (abs (- 33.333 (- (po/media-wall-ms s (nth items 1)) (po/media-wall-ms s (nth items 0))))) 1.0e-6))))
+
+  ;; The next burst on time keeps the anchor; a late one re-anchors.
+  (let [s (feed (po/start) [[1000 0] [1001 1500]] 2000)]
+    (check "on-time frame keeps base" (= 1000 (:base (first (po/enqueue s {:pts 3000} 2500 2000 1000))))))
+  (let [s (feed (po/start) [[1000 0]] 2000)
+        [s2 _] (po/enqueue s {:pts 1000} 5000 2000 1000)]
+    (check "late frame re-anchors so it is due a full delay later" (= 7000 (po/due-ms s2 {:pts 1000} 2000))))
+  (let [s (feed (po/start) [[1000 50000]] 2000)
+        [s2 _] (po/enqueue s {:pts 100} 1100 2000 1000)]
+    (check "media time going back re-anchors" (= 1000 (:base s2))))
+  (let [s (feed (po/start) [[1000 0]] 2000)
+        [s2 _] (po/enqueue s {:pts 60000} 1100 2000 1000)]
+    (check "media time jumping ahead re-anchors" (= -58900 (:base s2))))
+  ;; Frames without media time are due at once and don't move the anchor.
+  (let [s (feed (po/start) [[1000 nil]] 2000)]
+    (check "no pts: no anchor" (nil? (:base s)))
+    (check "no pts: due at once" (= 1 (count (second (po/take-due s 1000 2000))))))
+  ;; Overflow drops the oldest.
+  (let [[s dropped] (reduce (fn [[s _] i] (po/enqueue s {:pts (* 33 i) :id i} 1000 2000 3)) [(po/start) []] (range 5))]
+    (check "queue capped" (= [2 3 4] (ids (:items s))))
+    (check "last enqueue reports what it pushed out" (= [1] (ids dropped))))
+
+  (if (empty? @failures)
+    (println "playout paces bursts by media time")
+    (do (println "playout test FAILED:" (pr-str @failures))
+        (throw (ex-info "playout test failed" {:failures @failures})))))
