@@ -150,6 +150,28 @@
           (check (not (:suspended? (:stats r))))
           (check (= 1 (count (traffic/frames @history)))))
         (finally (doseq [m [same zoomed small]] (cv/release! m)))))
+    ;; Enabled steps: an off step doesn't run, is not timed, and switching
+    ;; takes effect on the next frame.
+    (let [file (str "target/processor-steps.out")
+          enabled (atom #{})
+          history (atom {})
+          process (traffic/processor :fnn {:record file} history 1 enabled)
+          img (cv/blank 40 30 0 0 0)
+          stamp (fn [t] {:generation 1 :frame-id t :acquired-ms t})]
+      (spit file "")
+      (try
+        (let [r (process img (stamp 0))]
+          (check (= {} (:timings r)))
+          (check (= "" (slurp file)))
+          (check (empty? (traffic/frames @history))))
+        (reset! enabled #{:record :history :track})
+        (let [r (process img (stamp 100))]
+          (check (= #{:record :history :track} (set (keys (:timings r)))))
+          (check (= 1 (count (clojure.string/split-lines (slurp file)))))
+          (check (= 1 (count (traffic/frames @history)))))
+        (let [r ((traffic/processor :fnn {:record file} (atom {}) 1) img (stamp 0))]
+          (check (contains? (:timings r) :track)))
+        (finally (cv/release! img))))
     ;; A config atom is read again for every frame (no detector here, so the
     ;; observable part is :record; :gate :zone and :masks come from the same map).
     (let [a-file (str "target/processor-atom-a.out") b-file (str "target/processor-atom-b.out")

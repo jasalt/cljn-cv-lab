@@ -118,6 +118,12 @@
           (> d max-px) {:valid? false :drift-px d :reason :moved}
           :else {:valid? true :drift-px d})))
 
+(def steps
+  "Processor steps that can be switched off to measure their cost, in order."
+  [:detect :view-check :track :history :record])
+
+(defn- step? [enabled k] (or (nil? enabled) (contains? enabled k)))
+
 (defn processor
   "Per-start processor. Claims history for generation, discarding older
    observations. Never put native handles in history.
@@ -129,14 +135,27 @@
 
    config may be a map or an atom holding one. An atom is read again for
    every frame, so edited :gate, :zone and :masks apply from the next frame
-   (tracks and totals are kept)."
-  [camera config-in history generation]
+   (tracks and totals are kept).
+
+   enabled (optional): an atom holding the set of `steps` to run, read every
+   frame; without it all run. An off step is skipped: :detect gives no
+   objects, :track keeps tracks and totals as they were, :view-check keeps
+   the last verdict, :history adds nothing for fusion, :record writes
+   nothing. Each result has :timings {step ms} for the steps that ran."
+  ([camera config-in history generation] (processor camera config-in history generation nil))
+  ([camera config-in history generation enabled-in]
   ;; Times are :acquired-ms, the shared monotonic clock; :source-ms only
   ;; detects media resets and is never compared across cameras.
   (reset! history {:generation generation :frames []})
   (let [tracker (atom {}) view (atom nil) previous (atom nil)]
     (fn [frame stamp]
       (let [config (if (map? config-in) config-in @config-in)
+            enabled (when enabled-in @enabled-in)
+            on? (fn [k] (step? enabled k))
+            timings (atom {})
+            timed (fn [k f] (let [t0 (cv/now-seconds) v (f)]
+                              (swap! timings assoc k (* 1000.0 (- (cv/now-seconds) t0)))
+                              v))
             {:keys [reference masks detector record check-ms drift-px]
              :or {check-ms 5000 drift-px 12}} config
             size (cv/size frame) t (:acquired-ms stamp)
@@ -144,25 +163,32 @@
             resized? (and @previous (not= size (:size @previous)))
             _ (reset! previous (assoc stamp :size size))
             _ (when reset? (reset! tracker {}) (reset! view nil) (own! history generation (constantly [])))
-            _ (when (and reference (or resized? (nil? @view) (>= (- t (:time @view)) check-ms)))
-                (let [was (:valid? @view) now (assoc (view-check frame reference drift-px) :time t)]
-                  (reset! view now)
-                  (when (and (not (:valid? now)) (not= false was))
-                    (swap! tracker #(dissoc % :tracks))
-                    (own! history generation (constantly [])))))
-            calibrated? (if reference (:valid? @view) false)
+            _ (when (and reference (on? :view-check) (or resized? (nil? @view) (>= (- t (:time @view)) check-ms)))
+                (timed :view-check
+                  (fn []
+                    (let [was (:valid? @view) now (assoc (view-check frame reference drift-px) :time t)]
+                      (reset! view now)
+                      (when (and (not (:valid? now)) (not= false was))
+                        (swap! tracker #(dissoc % :tracks))
+                        (own! history generation (constantly [])))))))
+            calibrated? (if reference (boolean (:valid? @view)) false)
             suspended? (and reference (not calibrated?))
-            objects (:objects (p/run frame (if detector [(assoc detector :op :objects)] [])))
+            objects (if (and detector (on? :detect))
+                      (timed :detect #(:objects (p/run frame [(assoc detector :op :objects)])))
+                      [])
             obs (assoc stamp :camera camera :size size :calibrated? calibrated?
                        :reset? reset? :objects (prepare objects size masks))
-            state (if suspended?
-                    (assoc @tracker :latest (assoc obs :objects (:objects obs)) :now {})
-                    (swap! tracker advance obs config))
+            state (cond
+                    suspended? (assoc @tracker :latest (assoc obs :objects (:objects obs)) :now {})
+                    (on? :track) (timed :track #(swap! tracker advance obs config))
+                    ;; Not tracking: show this frame's detections, keep the counts.
+                    :else (assoc @tracker :latest obs :now {}))
             latest (:latest state)]
-        (when record (spit record (str (pr-str obs) "\n") :append true))
-        (when-not suspended?
-          (own! history generation (fn [xs] (conj (vec (drop-while #(< (:acquired-ms %) (- t 90000)) xs)) latest))))
-        {:frame frame :observation latest
+        (when (and record (on? :record)) (timed :record #(spit record (str (pr-str obs) "\n") :append true)))
+        (when (and (not suspended?) (on? :history))
+          (timed :history
+            #(own! history generation (fn [xs] (conj (vec (drop-while (fn [o] (< (:acquired-ms o) (- t 90000))) xs)) latest)))))
+        {:frame frame :observation latest :timings @timings
          :stats (assoc (select-keys state [:now :totals]) :view (dissoc @view :time) :suspended? suspended?)
          :shapes (mapv #(assoc (p/object-shape %) :label (str (name (:class %)) (when-let [id (:local-id %)] (str " #" id))))
-                       (:objects latest))}))))
+                       (:objects latest))})))))
