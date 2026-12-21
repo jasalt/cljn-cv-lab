@@ -96,6 +96,30 @@
               (let [saved (sf/load! scene-path)]
                 (check "saved fnn zone" (= 3 (count (get-in saved [:fnn :zone]))))
                 (check "saved ann zone" (= ann-zone (get-in saved [:ann :zone]))))
+              (check "start-up matrix is from the config's pairs" (some? (:matrix @(:fusion-settings @app/switcher))))
+              (t/click! (get-in @app/switcher [:buttons :pairs])))
+            (fn []
+              (let [p @app/pairs-page]
+                (check "pairs page has both pictures" (= #{:ann :fnn} (set (keys (:snaps @(:state p))))))
+                (check "pairs page starts with the config's pairs" (= 4 (count (:pairs (:tool @(:state p))))))
+                ;; Right-click the pair at ANN (0,0): three left, fusion loses its matrix.
+                (let [c (get-in p [:canvases :ann])
+                      {iw :width ih :height} (cv/size (get-in @(:state p) [:snaps :ann]))
+                      size (qt/get c :size)
+                      {:keys [x y]} (scene/fit iw ih (:width size) (:height size))]
+                  (t/mouse! c :press (+ x 1) (+ y 1) :right)
+                  (t/mouse! c :release (+ x 1) (+ y 1) :right))))
+            (fn []
+              (check "three pairs: fusion has no matrix" (nil? (:matrix @(:fusion-settings @app/switcher))))
+              (check "fusion config has the new pairs" (= 3 (count (:pairs (:config @(:fusion-settings @app/switcher))))))
+              (qt/set! (get-in @app/pairs-page [:ids :offset]) :value 1500))
+            (fn []
+              (check "delay reaches fusion" (= 1500 (:offset-ms (:config @(:fusion-settings @app/switcher)))))
+              (t/click! (get-in @app/pairs-page [:ids :save])))
+            (fn []
+              (let [saved (sf/load! scene-path)]
+                (check "pairs save keeps the scene shapes" (= 3 (count (get-in saved [:fnn :zone]))))
+                (check "saved pairs and delay" (and (= 3 (count (:pairs saved))) (= 1500 (:offset-ms saved)))))
               (qt/invoke! (:win @app/switcher) :close))
             (fn []
               (check "closing the main window closes the label window" (empty? @app/labelers))))))

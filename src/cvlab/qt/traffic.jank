@@ -3,7 +3,7 @@
             [cvlab.engine :as engine] [cvlab.traffic :as traffic] [cvlab.fusion :as fusion]
             [cvlab.vision :as cv] [cvlab.scene :as scene] [cvlab.view-model :as vm]
             [cvlab.qt.tabs :as tabs] [cvlab.qt.label :as label] [cvlab.labels :as labels]
-            [cvlab.qt.scene-tab :as scene-tab] [cvlab.scene-file :as scene-file] [cvlab.shapes :as shapes]))
+            [cvlab.qt.scene-tab :as scene-tab] [cvlab.qt.pairs-tab :as pairs-tab] [cvlab.landmarks :as landmarks] [cvlab.scene-file :as scene-file] [cvlab.shapes :as shapes]))
 
 (def demo {:fnn {:source engine/default-source} :ann {:source engine/default-source}})
 
@@ -86,6 +86,7 @@
 (defonce switcher (atom nil))
 
 (defonce scene-page (atom nil))
+(defonce pairs-page (atom nil))
 
 (defn ui
   "opts: :scene-path, where the Scene page saves and where an earlier scene is
@@ -93,13 +94,22 @@
   [config-in contexts & [{:keys [scene-path]}]]
   (let [config (scene-file/apply-to-config config-in (when scene-path (scene-file/load! scene-path)))
         atoms (into {} (map (fn [camera] [camera (atom (get config camera))]) [:fnn :ann]))
-        matrix (when (:pairs config) (cv/homography (:pairs config)))
+        ;; What fusion reads each pass; the Pairs page replaces it.
+        ;; Least squares, as the Pairs page's held-out error assumes.
+        fusion-settings (atom {:config config :matrix (landmarks/matrix (vec (:pairs config)))})
         win (qt/make :QWidget {:window-title "Shibuya traffic" :layout :vbox})
         ;; The live page is parentless until the switcher adopts it.
         live (qt/make :QWidget {:layout :vbox :object-name "live-page"})
         row (qt/make :QWidget {:layout :hbox :stretch 1} live)
         status (qt/make :QLabel {:text "Local counts only"} live)
         label-status (qt/make :QLabel {:object-name "label-status"} live)
+        ;; Once there is a matrix; it then follows fusion-settings.
+        start-fusion! (fn []
+                        (when (and (nil? @fusion) (:matrix @fusion-settings))
+                          (reset! fusion
+                            (fusion/start! fusion-settings {:fnn (:history (:fnn @contexts)) :ann (:history (:ann @contexts))}
+                                           {:on-result (fn [{:keys [text]}]
+                                                         (qt/later! 0 #(when (qt/alive? status) (qt/set! status :text text))))}))))
         refresh-labels! (fn [] (when (qt/alive? label-status) (qt/set! label-status :text (label-text))))
         open-label! (fn [camera]
                       (when-let [path (:recording @(get atoms camera))]
@@ -116,35 +126,56 @@
     ;; Label windows go with the main window.
     (qt/on-event! win :close (fn [_] (doseq [w (vals @labelers)] ((:close! w))) nil))
     (doseq [camera [:fnn :ann]] (swap! contexts assoc camera (pane! row camera (get atoms camera) open-label!)))
-    (when matrix
-      (reset! fusion
-        (fusion/start! config matrix {:fnn (:history (:fnn @contexts)) :ann (:history (:ann @contexts))}
-                       {:on-result (fn [{:keys [text]}]
-                                     (qt/later! 0 #(when (qt/alive? status) (qt/set! status :text text))))})))
+    (start-fusion!)
     ;; The Scene page edits the same atoms the processors read every frame.
-    (let [page (scene-tab/make!
+    (let [snapshot (fn [camera]
+                     (when-let [f (some-> (get @contexts camera) :current deref :frame)]
+                       (cv/retain f)))
+          ;; Either page's Save writes both pages' current state.
+          save-all! (fn [shapes pairs]
+                      (scene-file/save! scene-path (merge shapes (select-keys pairs [:pairs :offset-ms]))))
+          pairs-now (atom {:pairs (vec (:pairs config)) :offset-ms (:offset-ms config)})
+          page (scene-tab/make!
                  {:cameras (into {} (map (fn [[k a]] [k @a]) atoms))
                   :order [:fnn :ann]
-                  :snapshot (fn [camera]
-                              (when-let [f (some-> (get @contexts camera) :current deref :frame)]
-                                (cv/retain f)))
+                  :snapshot snapshot
                   :on-change (fn [camera finished]
                                (swap! (get atoms camera)
                                       (fn [c] (merge (apply dissoc c shapes/keys-of-interest) finished))))
-                  :save-path scene-path})
-          pages (tabs/install! win [[:live "Live" :live live] [:scene "Scene" :scene (:root page)]])]
+                  :save! (when scene-path (fn [shapes] (save-all! shapes @pairs-now)))})
+          ppage (pairs-tab/make!
+                  {:pairs (:pairs config) :offset-ms (:offset-ms config)
+                   :snapshot snapshot
+                   ;; Fusion only uses pairs that fit; otherwise local counts only.
+                   :on-change (fn [{:keys [pairs offset-ms] :as now}]
+                                (reset! pairs-now now)
+                                (swap! fusion-settings
+                                       (fn [s] {:config (if (some? offset-ms)
+                                                          (assoc (:config s) :offset-ms offset-ms :pairs pairs)
+                                                          (assoc (dissoc (:config s) :offset-ms) :pairs pairs))
+                                                :matrix (landmarks/matrix pairs)}))
+                                (start-fusion!))
+                   :save! (when scene-path (fn [pairs] (save-all! ((:shapes page)) pairs)))})
+          pages (tabs/install! win [[:live "Live" :live live] [:scene "Scene" :scene (:root page)]
+                                    [:pairs "Pairs" :pairs (:root ppage)]])]
       (reset! scene-page page)
-      (reset! switcher (assoc pages :win win :atoms atoms))
+      (reset! pairs-page ppage)
+      (reset! switcher (assoc pages :win win :atoms atoms :fusion-settings fusion-settings))
       ;; Take the picture when the page is first shown, by when the feeds have frames.
       ;; Keyed, so tabs/install!'s own handler (button sync) stays.
       (qt/on! (:pages pages) :current-changed :scene-refresh
-              (fn [_] (when (= :scene (tabs/current pages)) ((:refresh! page))))))
+              (fn [_] (case (tabs/current pages)
+                        :scene ((:refresh! page))
+                        :pairs ((:refresh! ppage))
+                        nil))))
     (qt/set! win :size {:width 1200 :height 520})
     (qt/show! win) win))
 
 (defn shutdown! [contexts]
   (when-let [page @scene-page] ((:close! page)))
   (reset! scene-page nil)
+  (when-let [page @pairs-page] ((:close! page)))
+  (reset! pairs-page nil)
   (some-> @fusion fusion/stop!)
   (reset! fusion nil)
   (doseq [w (vals @labelers)] ((:close! w)))

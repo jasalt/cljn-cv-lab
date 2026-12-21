@@ -13,7 +13,8 @@
            :order [:fnn :ann]           ; camera order in the list (default: sorted)
            :snapshot (fn [camera])      ; a Mat the page owns, or nil
            :on-change (fn [camera shapes])   ; finished shapes, after every edit
-           :save-path \"traffic.scene.edn\"})
+           :save-path \"traffic.scene.edn\"   ; or
+           :save! (fn [camera->shapes])})   ; returns the path written; throws to refuse
    -> {:root widget :ids :state atom :refresh! :close!}"
   (:require [cljn-qt.core :as qt]
             [cljn-qt.ui :as ui]
@@ -43,8 +44,9 @@
            (when (seq problems) (str "  Not used yet: " (str/join "; " problems) "."))))))
 
 (defn make!
-  [{:keys [cameras order snapshot on-change save-path]}]
-  (let [camera-keys (vec (or order (sort (keys cameras))))
+  [{:keys [cameras order snapshot on-change save-path save!]}]
+  (let [save! (or save! (when save-path (fn [shapes] (scene-file/save! save-path shapes))))
+        camera-keys (vec (or order (sort (keys cameras))))
         state (atom {:camera (first camera-keys)
                      :tools (into {} (map (fn [[k c]] [k (tool/start (shapes/from-config c) (if (seq (:zone c)) :zone :gate))]) cameras))
                      :snaps {}})
@@ -61,7 +63,7 @@
                [:QPushButton {:id :delete :object-name "delete-shape" :text "Delete shape"}]
                [:QWidget {:stretch 1}]
                [:QPushButton {:id :refresh :object-name "refresh-picture" :text "Refresh picture"}]
-               [:QPushButton {:id :save :object-name "save-scene" :text "Save" :enabled (boolean save-path)}]]
+               [:QPushButton {:id :save :object-name "save-scene" :text "Save" :enabled (boolean save!)}]]
               [:QWidget {:id :canvas-host :layout [:vbox {:margins 0}] :stretch 1}]
               [:QLabel {:id :status :object-name "scene-status" :word-wrap true}]]
         {root :root ids :ids} (ui/build tree)
@@ -140,9 +142,10 @@
     (qt/on! (:save ids) :clicked
             (fn []
               (try
-                (scene-file/save! save-path (into {} (map (fn [[k t]] [k (:shapes t)])) (:tools @state)))
-                (show-status! (str "Saved to " save-path))
+                (let [path (save! (into {} (map (fn [[k t]] [k (:shapes t)])) (:tools @state)))]
+                  (show-status! (str "Saved to " path)))
                 (catch cpp/jank.runtime.object_ref e
                   (show-status! (str "NOT SAVED: " (or (ex-message e) "could not write the scene file")))))))
     (refresh!)
-    {:root root :ids ids :state state :refresh! refresh! :close! close! :canvas c}))
+    {:root root :ids ids :state state :refresh! refresh! :close! close! :canvas c
+     :shapes (fn [] (into {} (map (fn [[k t]] [k (:shapes t)])) (:tools @state)))}))
