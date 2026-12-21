@@ -1,0 +1,72 @@
+(ns cvlab.scene-file
+  "The geometry the Scene tab edits, saved next to the config that holds
+   the rest of the settings: `traffic.edn` -> `traffic.scene.edn`.
+
+     {:version 1
+      :fnn {:gate [[x y] [x y]] :zone [[x y] ...] :masks [[[x y] ...] ...]}
+      :ann {...}}
+
+   A camera listed in the scene file takes its :gate, :zone and :masks from
+   it, whatever the config says (a shape missing from the file is removed).
+   A camera not listed keeps the config's. Coordinates are normalized."
+  (:require [clojure.string :as str]
+            [cvlab.shapes :as shapes]
+            [cvlab.vision :as cv]))
+
+(defn- fail! [message data] (throw (ex-info (str "scene file: " message) data)))
+
+(defn path-for
+  "Where the scene of the config at config-path lives."
+  [config-path]
+  (let [p (str config-path)]
+    (if (str/ends-with? p ".edn")
+      (str (subs p 0 (- (count p) 4)) ".scene.edn")
+      (str p ".scene.edn"))))
+
+(defn- check-camera! [camera s path]
+  (when-not (map? s) (fail! "a camera's shapes must be a map" {:path path :camera camera}))
+  (when-let [extra (seq (remove #{:gate :zone :masks} (keys s)))]
+    (fail! "unknown key" {:path path :camera camera :keys (vec extra)}))
+  (when-let [ps (seq (shapes/problems s))]
+    (fail! (str "unusable shapes for " (name camera) ": " (str/join "; " ps)) {:path path :camera camera :problems (vec ps)})))
+
+(defn- check! [scene path]
+  (when-not (and (map? scene) (= 1 (:version scene)))
+    (fail! "not a version 1 scene file" {:path path}))
+  (doseq [[camera s] (dissoc scene :version)]
+    (check-camera! camera s path))
+  scene)
+
+(defn load!
+  "The scene at path, or nil when there is no file. Throws for a file that
+   doesn't parse or has unusable shapes."
+  [path]
+  (when (cv/file-exists? path)
+    (let [scene (try (read-string (slurp path))
+                     (catch :default _ (fail! "file does not parse" {:path path})))]
+      (check! scene path))))
+
+(defn save!
+  "Write the scene (camera -> shapes) to path, through a temporary file and a
+   rename. Throws, writing nothing, for unusable shapes. Returns path."
+  [path cameras]
+  (let [scene (into {:version 1}
+                    (map (fn [[camera s]] [camera (shapes/from-config s)]))
+                    cameras)]
+    (check! scene path)
+    (let [tmp (str path ".tmp")]
+      (spit tmp (str "{:version 1\n"
+                     (str/join "\n" (for [[camera s] (sort-by key (dissoc scene :version))]
+                                      (str " " (pr-str camera) " " (pr-str s))))
+                     "}\n"))
+      (cv/rename-file! tmp path)
+      path)))
+
+(defn apply-to-config
+  "config with each camera of scene given the scene's shapes. nil scene: config."
+  [config scene]
+  (reduce (fn [config [camera s]]
+            (if (contains? config camera)
+              (update config camera (fn [c] (merge (apply dissoc c shapes/keys-of-interest) s)))
+              config))
+          config (dissoc scene :version)))

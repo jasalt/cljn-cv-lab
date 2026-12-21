@@ -1,0 +1,65 @@
+(ns cvlab.scene-file-test
+  (:require [clojure.string] [cvlab.scene-file :as sf]
+            [cvlab.vision :as cv]))
+
+(defonce failures (atom []))
+(defn- check [label ok] (when-not ok (swap! failures conj label)) ok)
+
+(defn- thrown [f]
+  (try (f) nil (catch cpp/jank.runtime.object_ref e (or (ex-message e) "thrown"))))
+
+(def tri [[0.1 0.1] [0.5 0.1] [0.3 0.4]])
+(def fnn {:gate [[0.2 0.3] [0.4 0.2]] :zone tri :masks [tri]})
+
+(defn -main [& _]
+  (let [path (str "target/scene-file-test.scene.edn")]
+    (when (cv/file-exists? path) (cv/rename-file! path (str path ".old")))
+    (check "path-for .edn" (= "conf/traffic.scene.edn" (sf/path-for "conf/traffic.edn")))
+    (check "path-for other" (= "x.cfg.scene.edn" (sf/path-for "x.cfg")))
+    (check "no file, no scene" (nil? (sf/load! path)))
+
+    ;; save then load gives the same data; shapes the editor doesn't know are dropped.
+    (check "save returns the path" (= path (sf/save! path {:fnn (assoc fnn :offset-ms 5) :ann {:zone tri}})))
+    (check "round trip" (= {:version 1 :fnn fnn :ann {:zone tri}} (sf/load! path)))
+    (check "no temp file left" (not (cv/file-exists? (str path ".tmp"))))
+    (check "header, then one camera per line, sorted"
+           (let [lines (clojure.string/split-lines (slurp path))]
+             (and (= 3 (count lines)) (= "{:version 1" (first lines))
+                  (clojure.string/starts-with? (nth lines 1) " :ann ")
+                  (clojure.string/starts-with? (nth lines 2) " :fnn ")
+                  (clojure.string/ends-with? (nth lines 2) "}}"))))
+
+    ;; Unusable shapes: nothing is written.
+    (let [before (slurp path)]
+      (check "save refuses a one-point gate" (re-find #"gate needs two" (str (thrown #(sf/save! path {:fnn {:gate [[0.1 0.1]]}})))))
+      (check "save refuses a two-point mask" (re-find #"mask 1 needs" (str (thrown #(sf/save! path {:fnn {:masks [[[0 0] [1 1]]]}})))))
+      (check "refused save leaves the file alone" (= before (slurp path)))
+      (check "refused save leaves no temp file" (not (cv/file-exists? (str path ".tmp")))))
+
+    ;; Loading rejects damaged files.
+    (spit path "{:version 1 :fnn")
+    (check "load: does not parse" (re-find #"does not parse" (str (thrown #(sf/load! path)))))
+    (spit path "{:version 2}")
+    (check "load: wrong version" (re-find #"version 1" (str (thrown #(sf/load! path)))))
+    (spit path "{:version 1 :fnn {:gate [[0.1 0.1]]}}")
+    (check "load: unusable shapes name the camera" (re-find #"fnn" (str (thrown #(sf/load! path)))))
+    (spit path "{:version 1 :fnn {:colour 1}}")
+    (check "load: unknown key" (re-find #"unknown key" (str (thrown #(sf/load! path)))))
+
+    ;; apply-to-config
+    (let [config {:offset-ms 20000
+                  :fnn {:source :a :gate [[0 0] [1 1]] :zone [[0 0] [1 0] [1 1]] :masks [tri tri]}
+                  :ann {:source :b :zone [[0.2 0.2] [0.8 0.2] [0.8 0.8]]}}
+          out (sf/apply-to-config config {:version 1 :fnn {:zone tri}})]
+      (check "listed camera takes the scene's shapes" (= tri (get-in out [:fnn :zone])))
+      (check "a shape missing from the scene is removed" (and (not (contains? (:fnn out) :gate)) (not (contains? (:fnn out) :masks))))
+      (check "other keys of the camera stay" (= :a (get-in out [:fnn :source])))
+      (check "unlisted camera is unchanged" (= (:ann config) (:ann out)))
+      (check "top-level keys stay" (= 20000 (:offset-ms out)))
+      (check "nil scene changes nothing" (= config (sf/apply-to-config config nil)))
+      (check "a camera the config lacks is ignored" (= config (sf/apply-to-config config {:version 1 :nope {:zone tri}}))))
+
+    (when (cv/file-exists? path) (cv/rename-file! path (str path ".done"))))
+  (if (empty? @failures)
+    (println "scene file saves, loads, validates and applies")
+    (throw (ex-info "scene file test failed" {:failures @failures}))))

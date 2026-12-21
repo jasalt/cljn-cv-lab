@@ -22,6 +22,7 @@
  "labels-test" {:ns cvlab.labels-test :flavour :core :success "^labels data, validation and files passed$"}
  "scrub-test" {:ns cvlab.scrub-test :flavour :core :success "^scrub seeks, skips ahead and cleans up$"}
  "shapes-test" {:ns cvlab.shapes-test :flavour :core :success "^shapes edit, hit-test, problems and drawing passed$"}
+ "scene-file-test" {:ns cvlab.scene-file-test :flavour :core :success "^scene file saves, loads, validates and applies$"}
  "scene-test" {:ns cvlab.scene-test :flavour :core :success "^scene format, fit and validation passed$"}
  "view-model-test" {:ns cvlab.view-model-test :flavour :core :success "^view model passed$"}
  "pipeline-test" {:ns cvlab.pipeline-test :flavour :core :success "^pipeline data, defmulti and release discipline passed$"}
