@@ -22,6 +22,18 @@
                                               (near? 133.333 (:x f)) (near? 0.0 (:y f)))))
   (let [f (scene/fit 100 100 300 300)]
     (check "fit: upscales" (and (near? 3.0 (:scale f)) (near? 0.0 (:x f)))))
+  ;; unfit: 640x480 into 800x400 is scale 0.8333 with 133.3 px bars left and right.
+  (let [back (fn [p] (scene/unfit 640 480 800 400 p))
+        close? (fn [[a b] [c d]] (and (near? a c) (near? b d)))]
+    (check "unfit: centre" (close? [320.0 240.0] (back [400.0 200.0])))
+    (check "unfit: top-left corner" (close? [0.0 0.0] (back [(:x (scene/fit 640 480 800 400)) 0.0])))
+    (check "unfit: left bar rejected" (nil? (back [100.0 200.0])))
+    (check "unfit: right bar rejected" (nil? (back [700.0 200.0])))
+    (check "unfit: above rejected" (nil? (scene/unfit 100 100 300 200 [150.0 -1.0])))
+    (check "unfit: empty image or widget" (and (nil? (scene/unfit 0 0 300 200 [1.0 1.0])) (nil? (scene/unfit 10 10 0 0 [0.0 0.0]))))
+    (check "unfit inverts fit"
+           (let [{:keys [scale x y]} (scene/fit 640 480 800 400) p [123.0 77.0]]
+             (close? p (back [(+ x (* scale (first p))) (+ y (* scale (second p)))])))))
   (let [blank (cv/blank 40 30 255 0 0)]
     (check "stretch" (= 80.0 (:width (scene/image-rect [:image blank {:fit :stretch}] 80 30))))
     (check "contain" (= 20.0 (:x (scene/image-rect [:image blank] 80 30))))
