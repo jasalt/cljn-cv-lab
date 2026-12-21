@@ -156,7 +156,7 @@
                       (refresh-list!)
                       (repaint! c)
                       true)
-                    (catch :default e
+                    (catch cpp/jank.runtime.object_ref e
                       (status! (str "Not added: " (or (ex-message e) "invalid label")))
                       false)))
         close! (fn []

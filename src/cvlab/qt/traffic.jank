@@ -101,7 +101,7 @@
                               ;; Edits in the label window update this window's line.
                               (add-watch (:labels w) ::status (fn [_ _ _ _] (qt/later! 0 refresh-labels!)))
                               (refresh-labels!))
-                            (catch :default e
+                            (catch cpp/jank.runtime.object_ref e
                               (qt/set! label-status :text (str "Can't open " path ": " (or (ex-message e) "error"))))))))
         pages (tabs/install! win [[:live "Live" :live live]])]
     (reset! switcher (assoc pages :win win))

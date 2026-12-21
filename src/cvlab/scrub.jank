@@ -41,7 +41,7 @@
                                      (try
                                        (when-not (= n (cv/next-frame src)) (cv/seek! src n))
                                        {:frame n :mat (cv/grab src)}
-                                       (catch :default e
+                                       (catch cpp/jank.runtime.object_ref e
                                          {:frame n :error (or (ex-message e) "decode failed")})))
                            (recur))))))]
       {:path path :src src :count count :fps (cv/fps src) :state state :worker worker})))
