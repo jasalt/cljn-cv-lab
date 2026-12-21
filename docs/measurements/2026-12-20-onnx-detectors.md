@@ -156,3 +156,7 @@ Tiling finds many more people (FNN frame 91: 3 → 66), and the overlay shows bo
 
 Not yet done: labeled pedestrian counts (so I cannot give an error rate), rain, a density-map model (CSRNet-style), and RT-DETR.
 
+**VisDrone through the traffic processor (replay, stride 3, both feeds in parallel).** `:detector {:model "visdrone-v8s-960-fp16.mlpackage@ne" :classes :visdrone}` on FNN and `@gpu` on ANN. ANN took 75 s for 1350 frames. **FNN took 419 s for 1240 frames, about 3 fps, against 39 s with YOLO11s.** FNN averaged 207 persons per frame (max 429), and `coreml-bench` shows detection itself at 18 ms per frame, so the time is not in the detector. The tracker matches every object against every track and sorts the candidates, which grows with the square of the object count. I did not profile it, so that is the likely cause, not a measurement. At that speed, tracking every pedestrian on FNN cannot run live. Vehicles only (a handful per frame) are not affected.
+
+The 855 + 309 person crossings on FNN are not counts of people: a track that jumps between neighbours in a crowd crosses the gate repeatedly. Person gate counts need either a vehicle-only tracker with a separate crowd density per zone, or a tracker that handles hundreds of objects, and a labeled check.
+
