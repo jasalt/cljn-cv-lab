@@ -1,0 +1,22 @@
+(ns cvlab.i420-bench
+  "Cost of the playout buffer's YUV 4:2:0 packing on real frames, through
+   the app's native path: bb run i420-bench target/recordings/<x>/fnn.ts"
+  (:require [cvlab.vision :as cv]))
+
+(defn- pct [xs p] (let [v (vec (sort xs))] (nth v (min (dec (count v)) (int (* p (count v)))))))
+
+(defn -main [path & _]
+  (let [src (cv/open! {:kind :file :path path})
+        frames (try (vec (for [_ (range 60)] (cv/grab src))) (finally (cv/close! src)))
+        to (atom []) from (atom [])]
+    (dotimes [_ 5]
+      (doseq [f frames]
+        (let [t0 (cv/now-seconds) y (cv/to-i420 f) t1 (cv/now-seconds) b (cv/from-i420 y) t2 (cv/now-seconds)]
+          (swap! to conj (* 1000 (- t1 t0))) (swap! from conj (* 1000 (- t2 t1)))
+          (cv/release! y) (cv/release! b))))
+    (let [f (first frames) y (cv/to-i420 f)]
+      (println (format "{} {}: BGR {} bytes, I420 {} bytes" (cv/size f) path (cv/byte-count f) (cv/byte-count y)))
+      (cv/release! y))
+    (println (format "to-i420 p50 {:.2f} ms p95 {:.2f} ms; from-i420 p50 {:.2f} ms p95 {:.2f} ms ({} frames)"
+                     (pct @to 0.5) (pct @to 0.95) (pct @from 0.5) (pct @from 0.95) (count @to)))
+    (doseq [f frames] (cv/release! f))))

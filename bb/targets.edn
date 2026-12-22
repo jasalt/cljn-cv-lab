@@ -11,6 +11,7 @@
  "replay.main" {:ns cvlab.replay :flavour :core}
  "tracker-bench" {:ns cvlab.tracker-bench :flavour :qt}
  "playout-bench" {:ns cvlab.playout-bench :flavour :qt}
+ "i420-bench"      {:ns cvlab.i420-bench :flavour :qt}
  "processor-bench" {:ns cvlab.processor-bench :flavour :qt}
  "tracker-diff" {:ns cvlab.tracker-diff :flavour :qt}
  "tracker-dbg" {:ns cvlab.tracker-dbg :flavour :qt}
