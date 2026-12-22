@@ -46,6 +46,8 @@
                               (every? (fn [c] (and (pos? (:frames @(:state c))) (seq (:frames @(:history c))))) (vals @contexts))))
               ;; The demo config has no :detector, so only track is timed.
               (check "all steps on: track is timed" (contains? (:timings @(:current (:fnn @contexts))) :track))
+              (check "sync strip has fusion's view, delay as configured"
+                     (= [:manual 0] ((juxt :state :offset-ms) @(:sync @app/switcher))))
               (check "diagnostic boxes ticked" (qt/get (find-widget "analysis-detect") :checked))
               (check "buffer starts at 4000" (and (= 4000 @app/buffer-ms) (= 4000 (qt/get (find-widget "buffer-ms") :value))))
               (qt/set! (find-widget "buffer-ms") :value 99999)
@@ -141,6 +143,8 @@
               (check "fusion config has the new pairs" (= 3 (count (:pairs (:config @(:fusion-settings @app/switcher))))))
               (qt/set! (get-in @app/pairs-page [:ids :offset]) :value 1500))
             (fn []
+              (check "sync runs without a matrix"
+                     (and (some? @app/fusion) (some? @(:sync @app/switcher))))
               (check "delay reaches fusion" (= 1500 (:offset-ms (:config @(:fusion-settings @app/switcher)))))
               (t/click! (get-in @app/pairs-page [:ids :save])))
             (fn []
@@ -170,6 +174,7 @@
               (check "no detect timing once off"
                      (let [t (:timings @(:current (:fnn @contexts)))] (not (or (contains? t :detect) (contains? t :track)))))
               (check "fusion stopped" (nil? @app/fusion))
+              (check "sync view cleared with it" (nil? @(:sync @app/switcher)))
               (check "history off empties it" (every? #(empty? (:frames @(:history %))) (vals @contexts)))
               (t/click! (find-widget "analysis-history"))
               (t/click! (find-widget "analysis-fusion")))

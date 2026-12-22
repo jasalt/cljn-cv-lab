@@ -1,0 +1,66 @@
+(ns cvlab.sync-strip
+  "Draws a `cvlab.fusion` sync view as canvas commands: both feeds' traffic
+   per second over the same minute, ANN moved back by the delay. When the
+   delay is right the two curves rise and fall together. Pure."
+  (:require [cvlab.fusion :as fusion]))
+
+(def fnn-color "#00e5ff")
+(def ann-color "#ffab40")
+(def good "#69f0ae")
+(def warn "#ffd740")
+(def idle "#9e9e9e")
+(def plain "#ffffff")
+
+(def needed-steps
+  "Analysis steps the strip can't work without."
+  [[:detect "Detect"] [:history "History"] [:fusion "Fusion"]])
+
+(defn- seconds-text [ms] (format "{:.1f} s" (/ (double ms) 1000.0)))
+
+(defn headline
+  "[color text] for view, given the set of analysis steps switched on."
+  [view steps]
+  (let [missing (for [[k label] needed-steps :when (not (contains? steps k))] label)
+        {:keys [state offset-ms score samples suggested-ms]} view
+        delay-text (when offset-ms (str "ANN +" (seconds-text offset-ms)))
+        r (if score (format " · r {:.2f}" (double score)) "")]
+    (cond
+      (seq missing) [idle (str "Switch on " (apply str (interpose ", " missing)))]
+      (or (nil? view) (empty? (:fnn view))) [idle "Waiting for both feeds"]
+      suggested-ms [warn (str delay-text " manual" r " · traffic says " (seconds-text suggested-ms))]
+      ;; The same bar fusion/lock sets for a lock.
+      (and (= :manual state) score (<= score 0.7)) [warn (str delay-text " manual" r " · not confirmed by traffic")]
+      (and (= :manual state) (nil? score) (>= (or samples 0) fusion/min-samples))
+      [warn (str delay-text " manual · can't check: a zone has steady or no traffic")]
+      (= :manual state) [plain (str delay-text " manual" (if score r " · not checked yet"))]
+      (= :locked state) [good (str delay-text " locked" r)]
+      (= :sparse state) [idle "Collecting traffic (about 30 s or more)"]
+      (= :flat state) [idle "No change in zone traffic to compare"]
+      (= :ambiguous state) [warn (str "Not locked: several delays fit" r)]
+      :else [warn (str "Not locked: weak match" r)])))
+
+(defn- runs
+  "Polylines through values, each scaled to its own range; a nil breaks the line."
+  [color values x y w h]
+  (let [known (filter some? values)]
+    (when (seq known)
+      (let [lo (reduce min known) span (- (reduce max known) lo)
+            step (/ (double w) (max 1 (dec (count values))))
+            point (fn [i v] [(+ x (* step i))
+                             (- (+ y h) (* h (if (pos? span) (/ (- v lo) (double span)) 0.0)))])]
+        (for [part (partition-by nil? (map-indexed (fn [i v] (when (some? v) (point i v))) values))
+              :when (and (some? (first part)) (> (count part) 1))]
+          [:polyline color 2 (vec part)])))))
+
+(defn scene [view steps w h]
+  (let [[color text] (headline view steps)
+        ready? (every? #(contains? steps (first %)) needed-steps)
+        x 8 top 28 plot-w (max 1 (- w 16)) plot-h (max 1 (- h top 24)) base (- h 6)]
+    (cond-> [[:background "#202020"] [:text color 13 [x 18] text]]
+      (and ready? (seq (:fnn view)))
+      (into (concat (runs fnn-color (:fnn view) x top plot-w plot-h)
+                    (runs ann-color (:ann view) x top plot-w plot-h)
+                    [[:text fnn-color 11 [x base] "FNN"]
+                     [:text ann-color 11 [(+ x 34) base] "ANN"]
+                     [:text idle 11 [(+ x 74) base]
+                      (str "objects in zone, last " (count (:fnn view)) " shared s")]])))))

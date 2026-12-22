@@ -28,6 +28,7 @@
  "shape-tool-test" {:ns cvlab.shape-tool-test :flavour :core :success "^shape tool adds, grabs, drags and deletes points$"}
  "landmarks-test" {:ns cvlab.landmarks-test :flavour :core :success "^landmark pairs pick, drag, delete and report held-out error$"}
  "playout-test" {:ns cvlab.playout-test :flavour :core :success "^playout paces bursts by media time$"}
+ "sync-strip-test" {:ns cvlab.sync-strip-test :flavour :core :success "^sync strip words and curves passed$"}
  "scene-test" {:ns cvlab.scene-test :flavour :core :success "^scene format, fit and validation passed$"}
  "view-model-test" {:ns cvlab.view-model-test :flavour :core :success "^view model passed$"}
  "pipeline-test" {:ns cvlab.pipeline-test :flavour :core :success "^pipeline data, defmulti and release discipline passed$"}

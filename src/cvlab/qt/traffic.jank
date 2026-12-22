@@ -3,7 +3,8 @@
             [cvlab.engine :as engine] [cvlab.traffic :as traffic] [cvlab.fusion :as fusion]
             [cvlab.vision :as cv] [cvlab.scene :as scene] [cvlab.view-model :as vm]
             [cvlab.qt.tabs :as tabs] [cvlab.qt.label :as label] [cvlab.labels :as labels]
-            [cvlab.qt.scene-tab :as scene-tab] [cvlab.qt.pairs-tab :as pairs-tab] [cvlab.landmarks :as landmarks] [cvlab.scene-file :as scene-file] [cvlab.shapes :as shapes]))
+            [cvlab.qt.scene-tab :as scene-tab] [cvlab.qt.pairs-tab :as pairs-tab] [cvlab.landmarks :as landmarks] [cvlab.scene-file :as scene-file] [cvlab.shapes :as shapes]
+            [cvlab.sync-strip :as sync-strip]))
 
 (def demo {:fnn {:source engine/default-source} :ann {:source engine/default-source}})
 
@@ -169,14 +170,23 @@
                                        :tool-tip "Delay live feeds by this much and play frames evenly by stream time. YouTube live arrives in about 2 s bursts; 0 shows frames as they arrive."}
                             buffer-row)
         status (qt/make :QLabel {:text "Local counts only" :word-wrap true :object-name "fusion-status"} global)
+        ;; Do the feeds line up in time? Fusion's latest sync view, about once a second.
+        sync (atom nil)
+        strip (canvas/make (fn [_ w h] (sync-strip/scene @sync @analysis w h))
+                           {:object-name "sync-strip" :minimum-size {:width 320 :height 120}
+                            :tool-tip "Objects in each camera's zone per second, ANN moved back by its delay. If the delay is right, the curves rise and fall together. Each curve is scaled to its own range; r is their correlation."}
+                           global)
         label-status (qt/make :QLabel {:object-name "label-status" :word-wrap true} global)
-        ;; Once there is a matrix; it then follows fusion-settings.
+        ;; Runs without a matrix too: timing needs no landmark pairs.
         start-fusion! (fn []
-                        (when (and (nil? @fusion) (:matrix @fusion-settings) (contains? @analysis :fusion))
+                        (when (and (nil? @fusion) (contains? @analysis :fusion))
                           (reset! fusion
                             (fusion/start! fusion-settings {:fnn (:history (:fnn @contexts)) :ann (:history (:ann @contexts))}
-                                           {:on-result (fn [{:keys [text]}]
-                                                         (qt/later! 0 #(when (qt/alive? status) (qt/set! status :text text))))}))))
+                                           {:on-result (fn [{:keys [text] :as result}]
+                                                         (qt/later! 0 #(when (and (qt/alive? status) (contains? @analysis :fusion))
+                                                                         (qt/set! status :text text)
+                                                                         (reset! sync (:sync result))
+                                                                         (canvas/update! strip))))}))))
         refresh-labels! (fn [] (when (qt/alive? label-status) (qt/set! label-status :text (label-text))))
         open-label! (fn [camera]
                       (when-let [path (:recording @(get atoms camera))]
@@ -204,7 +214,10 @@
                   (if on?
                     (start-fusion!)
                     (do (some-> @fusion fusion/stop!) (reset! fusion nil)
-                        (qt/set! status :text "Fusion off")))))))
+                        (reset! sync nil)
+                        (qt/set! status :text "Fusion off"))))
+                ;; Its hint names the steps still missing.
+                (canvas/update! strip))))
     ;; The Scene page edits the same atoms the processors read every frame.
     (let [snapshot (fn [camera]
                      (when-let [f (some-> (get @contexts camera) :current deref :frame)]
@@ -242,7 +255,7 @@
           view-menu (tabs/view-menu! win pages [[:live "Live"] [:scene "Scene"] [:pairs "Pairs"]])]
       (reset! scene-page page)
       (reset! pairs-page ppage)
-      (reset! switcher (assoc pages :win win :atoms atoms :fusion-settings fusion-settings :view-actions (:actions view-menu)))
+      (reset! switcher (assoc pages :win win :atoms atoms :fusion-settings fusion-settings :sync sync :view-actions (:actions view-menu)))
       ;; Take the picture when the page is first shown, by when the feeds have frames.
       ;; Keyed, so tabs/install!'s own handler (button sync) stays.
       (qt/on! (:pages pages) :current-changed :scene-refresh

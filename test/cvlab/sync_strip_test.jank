@@ -1,0 +1,32 @@
+(ns cvlab.sync-strip-test
+  (:require [cvlab.scene :as scene] [cvlab.sync-strip :as strip]))
+
+(defn- check [label ok] (when-not ok (throw (ex-info label {}))))
+
+(defn -main [& _]
+  (let [on #{:detect :history :fusion}
+        view {:state :locked :offset-ms 20000 :score 0.84 :samples 5
+              :fnn [0 2 4 nil 1 3] :ann [10 20 30 20 10 10]}
+        head (fn [m] (strip/headline (merge view m) on))
+        lines (fn [v] (filter #(= :polyline (first %)) (scene/validate (strip/scene v on 200 100))))]
+    (check "locked is green" (= [strip/good "ANN +20.0 s locked · r 0.84"] (head {})))
+    (check "manual never says locked" (= [strip/plain "ANN +20.0 s manual · r 0.84"] (head {:state :manual})))
+    (check "manual without a score" (= [strip/plain "ANN +20.0 s manual · not checked yet"] (head {:state :manual :score nil})))
+    (check "a manual delay the traffic doesn't follow warns"
+           (= [strip/warn "ANN +20.0 s manual · r 0.10 · not confirmed by traffic"] (head {:state :manual :score 0.1})))
+    (check "enough data but a flat curve says so"
+           (= [strip/warn "ANN +20.0 s manual · can't check: a zone has steady or no traffic"]
+              (head {:state :manual :score nil :samples 70})))
+    (check "disagreement warns" (= [strip/warn "ANN +20.0 s manual · r 0.84 · traffic says 25.0 s"]
+                                   (head {:state :manual :suggested-ms 25000})))
+    (check "weak and ambiguous warn" (= [strip/warn strip/warn] (map #(first (head {:state %})) [:weak :ambiguous])))
+    (check "sparse and flat are idle" (= [strip/idle strip/idle] (map #(first (head {:state %})) [:sparse :flat])))
+    (check "missing steps are named" (= [strip/idle "Switch on Detect, Fusion"] (strip/headline view #{:history})))
+    (check "no view yet" (= [strip/idle "Waiting for both feeds"] (strip/headline nil on)))
+    (check "a gap breaks the line" (= [strip/fnn-color strip/fnn-color strip/ann-color] (map second (lines view))))
+    (check "own range, full height" (= (map peek (peek (first (lines view)))) [76.0 52.0 28.0]))
+    (check "all points inside" (every? (fn [[_ _ _ ps]] (every? (fn [[x y]] (and (<= 0 x 200) (<= 0 y 100))) ps)) (lines view)))
+    (check "flat curve draws" (= 2 (count (lines (assoc view :fnn [3 3 3] :ann [1 2 3])))))
+    (check "nothing drawn when a step is off"
+           (empty? (filter #(= :polyline (first %)) (strip/scene view #{:detect} 200 100))))
+    (println "sync strip words and curves passed")))
