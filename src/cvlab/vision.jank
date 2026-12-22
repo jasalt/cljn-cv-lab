@@ -163,6 +163,17 @@
 
 (defn gray [m] (native #(cpp/cvlab.mat_gray m) {:op :gray}))
 
+(defn to-i420
+  "m (3-channel BGR, even width and height) as a new planar YUV 4:2:0 Mat:
+   half the bytes, one channel, 1.5x the rows. YouTube video is 4:2:0
+   already, so this loses only rounding (target/yuv/yuv_check.py)."
+  [m] (native #(cpp/cvlab.mat_to_i420 m) {:op :to-i420}))
+
+(defn from-i420 "A new BGR Mat from a `to-i420` result." [m]
+  (native #(cpp/cvlab.mat_from_i420 m) {:op :from-i420}))
+
+(defn byte-count "Pixel bytes in m." [m] (native #(cpp/cvlab.mat_bytes m) {:op :byte-count}))
+
 (defn blur [m k] (native #(cpp/cvlab.mat_blur m (cpp/cast cpp/int (numeric! :k k))) {:op :blur}))
 
 (defn canny [m lo hi]

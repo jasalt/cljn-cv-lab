@@ -106,6 +106,23 @@
 
 (defn- now-ms [] (* 1000.0 (cv/now-seconds)))
 
+;; Buffered live frames are kept as YUV 4:2:0 (half the bytes of BGR) and
+;; turned back into BGR when played. The streams are 4:2:0 already; the round
+;; trip costs about 0.3 ms each way per 720p frame and changes detections
+;; about as much as +-1 pixel noise (target/yuv/yuv_check.py, control.py).
+(defn- pack [{:keys [frame] :as v}]
+  (let [{:keys [width height]} (cv/size frame)]
+    (if (and (= 3 (cv/channels frame)) (even? width) (even? height))
+      (let [packed (try (cv/to-i420 frame) (finally (cv/release! frame)))]
+        (assoc v :frame packed :packed? true :bytes (cv/byte-count packed)))
+      (assoc v :bytes (cv/byte-count frame)))))
+
+(defn- unpack [{:keys [frame packed?] :as v}]
+  (if packed?
+    (let [bgr (try (cv/from-i420 frame) (finally (cv/release! frame)))]
+      (assoc v :frame bgr))
+    v))
+
 (defn- consume! [ctx worker queue done]
   ;; Takes what is due; when processing fell behind, only the newest due
   ;; frame is processed and the rest are released, so display stays on time.
@@ -114,11 +131,13 @@
           due (swap-out! queue (fn [s] (po/take-due s now d)))
           state @queue]
       (swap! (:state ctx) assoc :buffered (count (:items state))
+             :buffer-bytes (reduce + 0 (map :bytes (:items state)))
              :buffer-level-ms (po/level-ms state) :play-rate (:rate state) :buffer-skips (:skips state))
       (if-let [v (peek due)]
         (do (doseq [x (pop due)] (cv/release! (:frame x)))
             ;; Stamp on the even media timeline, not the burst arrival.
-            (let [t (po/media-wall-ms v)]
+            (let [t (po/media-wall-ms v)
+                  v (unpack v)]
               (process! ctx worker (cond-> (select-keys v [:frame :stamp])
                                      t (assoc-in [:stamp :acquired-ms] (long t))))))
         ;; Short naps, so a changed delay applies at once.
@@ -150,7 +169,8 @@
             (cond (nil? v) (cv/sleep-ms 100)
                   live? (let [d (buffer-ms ctx)
                               cap (po/max-items d)
-                              dropped (swap-out! queue (fn [s] (po/enqueue s (assoc v :pts (get-in v [:stamp :source-ms])) (now-ms) d cap)))]
+                              item (assoc (pack v) :pts (get-in v [:stamp :source-ms]))
+                              dropped (swap-out! queue (fn [s] (po/enqueue s item (now-ms) d cap)))]
                           (doseq [x dropped] (cv/release! (:frame x))))
                   :else (do (process! ctx worker v)
                             (when-not (= :camera (:kind spec))

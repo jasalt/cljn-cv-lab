@@ -572,6 +572,30 @@ namespace cvlab
     return out;
   }
 
+  cv::Mat mat_to_i420(cv::Mat const &m)
+  {
+    if(m.channels() != 3 || m.cols % 2 || m.rows % 2)
+    {
+      throw std::runtime_error{ "to-i420: needs a 3-channel frame with even width and height" };
+    }
+    cv::Mat out;
+    cv::cvtColor(m, out, cv::COLOR_BGR2YUV_I420);
+    return out;
+  }
+
+  cv::Mat mat_from_i420(cv::Mat const &m)
+  {
+    if(m.channels() != 1 || m.rows % 3)
+    {
+      throw std::runtime_error{ "from-i420: not an I420 frame" };
+    }
+    cv::Mat out;
+    cv::cvtColor(m, out, cv::COLOR_YUV2BGR_I420);
+    return out;
+  }
+
+  long long mat_bytes(cv::Mat const &m) { return static_cast<long long>(m.total() * m.elemSize()); }
+
   cv::Mat mat_blur(cv::Mat const &m, int k)
   {
     k = std::max(1, k) | 1;

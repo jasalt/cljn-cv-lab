@@ -47,6 +47,11 @@ namespace cvlab
   cv::Mat mat_blur(cv::Mat const &m, int k);
   cv::Mat mat_canny(cv::Mat const &m, double lo, double hi);
   cv::Mat mat_threshold(cv::Mat const &m, double t);
+  // BGR <-> planar YUV 4:2:0 (I420), half the bytes. to_i420 needs a 3-channel
+  // frame with even width and height; from_i420 takes what it returned.
+  cv::Mat mat_to_i420(cv::Mat const &m);
+  cv::Mat mat_from_i420(cv::Mat const &m);
+  long long mat_bytes(cv::Mat const &m);
   int mat_width(cv::Mat const &m);
   int mat_height(cv::Mat const &m);
   int mat_channels(cv::Mat const &m);
