@@ -1,0 +1,37 @@
+(ns cvlab.sync-bench
+  "The sync strip on two recordings made at the same time: detects on both,
+   then runs fusion/status over sliding 90 s histories (what the live window
+   keeps) every 30 s, with the config's manual delay and with none.
+
+   bb run sync-bench traffic.edn <dir with fnn.ts and ann.ts> [seconds] [every nth frame]"
+  (:require [cvlab.fusion :as fusion] [cvlab.sync-strip :as strip]
+            [cvlab.traffic :as traffic] [cvlab.vision :as cv]))
+
+(defn- observe [config camera dir seconds nth-frame]
+  (let [{:keys [wall-start-ms]} (read-string (slurp (str dir "/" (name camera) ".edn")))
+        src (cv/open! {:kind :file :path (str dir "/" (name camera) ".ts")})
+        process (traffic/processor camera (get config camera) (atom {}) 1)]
+    (try
+      (vec (for [i (range (quot (* 30 seconds) nth-frame))]
+             (let [m (cv/grab src) t (+ wall-start-ms (quot (* i nth-frame 1000) 30))]
+               (try
+                 (dotimes [_ (dec nth-frame)] (cv/release! (cv/grab src)))
+                 (:observation (process m {:generation 1 :frame-id i :acquired-ms t :source-ms (- t wall-start-ms)}))
+                 (finally (cv/release! m))))))
+      (finally (cv/close! src)))))
+
+(defn -main [& [config-path dir seconds nth-frame]]
+  (let [config (read-string (slurp config-path))
+        seconds (or (some-> seconds parse-long) 300) nth-frame (or (some-> nth-frame parse-long) 6)
+        fnn (observe config :fnn dir seconds nth-frame) ann (observe config :ann dir seconds nth-frame)
+        start (:acquired-ms (first fnn))
+        on (set (map first strip/needed-steps))]
+    (println "frames" (count fnn) (count ann))
+    (doseq [end (range 90 (inc seconds) 30)]
+      (let [cut (fn [xs] {:frames (vec (filter #(<= (- end 90) (/ (- (:acquired-ms %) start) 1000.0) end) xs))})
+            f (cut fnn) a (cut ann) t (cv/now-seconds)
+            manual (fusion/status config nil f a)
+            ms (* 1000 (- (cv/now-seconds) t))
+            auto (fusion/status (dissoc config :offset-ms) nil f a)]
+        (println (format "{} s: {} | {} (best {} ms) | {:.0f} ms" end (second (strip/headline (:sync manual) on))
+                         (second (strip/headline (:sync auto) on)) (str (:offset-ms (:sync auto))) (double ms)))))))
