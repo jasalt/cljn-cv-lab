@@ -98,9 +98,10 @@
                        (canvas/update! view)
                        (let [s @(:state ctx) result @(:current ctx)]
                          (qt/set! label :text
-                           (or (:error s) (str (format "shown {:.1f} fps · source {:.1f} fps, max gap {:.0f} ms · buffered {} ({:.1f} s, rate {:.2f}, skips {}) · process {:.0f} ms"
+                           (or (:error s) (str (format "shown {:.1f} fps · source {:.1f} fps, max gap {:.0f} ms · buffered {} ({:.1f} s, {:.0f} MB, rate {:.2f}, skips {}) · process {:.0f} ms"
                                                        (double (:fps s)) (double (or (:src-fps s) 0)) (double (or (:src-gap-ms s) 0))
                                                        (or (:buffered s) 0) (/ (double (or (:buffer-level-ms s) 0)) 1000.0)
+                                                       (/ (double (or (:buffer-bytes s) 0)) 1e6)
                                                        (double (or (:play-rate s) 1.0)) (or (:buffer-skips s) 0)
                                                        (double (:proc-ms s)))
                                                (when-let [t (seq (:timings result))]
