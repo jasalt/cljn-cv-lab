@@ -7,37 +7,46 @@
     (when (> (abs w) 1.0e-8)
       [(/ (+ (* a x) (* b y) c) (double w)) (/ (+ (* d x) (* e y) f) (double w))])))
 
-(defn- bins [history zone]
-  (into {} (for [[second frames] (group-by #(quot (:acquired-ms %) 1000) history)]
-             [second (/ (double (reduce + (for [frame frames]
-                         (count (filter #(traffic/inside? zone (:anchor %)) (:objects frame))))))
-                        (count frames))])))
+(defn- counts
+  "[[acquired-ms objects-in-zone] ...], for at most one frame per 200 ms:
+   enough for a per-second mean, and the cost no longer grows with the fps."
+  [history zone]
+  (mapv (fn [frames]
+          (let [frame (first frames)]
+            [(:acquired-ms frame)
+             (count (filter #(traffic/inside? zone (:anchor %)) (:objects frame)))]))
+        (partition-by #(quot (:acquired-ms %) 200) history)))
+
+(defn- bins
+  "Second -> mean count per frame, on the clock moved back by shift ms."
+  [counted shift]
+  (into {} (for [[second xs] (group-by (fn [[t _]] (let [t (- t shift)] (quot (- t (mod t 1000)) 1000))) counted)]
+             [second (/ (double (reduce + (map peek xs))) (count xs))])))
 
 (defn- centered [xs]
   (let [mean (/ (double (reduce + xs)) (count xs))] (mapv #(- % mean) xs)))
 
 (defn- dot [a b] (reduce + (map * a b)))
 
+(defn- correlate
+  "Pearson r of two equally long series with its :norm (0 when one is flat)."
+  [xs ys]
+  (let [x (centered xs) y (centered ys) norm (* (dot x x) (dot y y))]
+    {:norm norm
+     :score (if (> norm 1.0e-9) (/ (dot x y) (cpp/std.sqrt (cpp/cast cpp/double norm))) 0.0)}))
+
+(def min-samples "Shared seconds a correlation needs." 20)
+
 (def lag-range-s
   "Candidate ANN delays in whole seconds; the white truck put it near 20."
   (range 10 31))
 
-(defn lock
-  "Correlate per-second zone occupancy of FNN against ANN shifted by each
-   candidate lag. Returns {:offset-ms :score :margin :samples :reason
-   :locked?}. A lock needs at least 20 shared seconds, real variation in both
-   signals, a peak score above 0.7, and a margin of 0.08 over the best lag
-   more than 2 s away. Adjacent lags always correlate, and signal cycles
-   repeat, so a nearby runner-up isn't ambiguity but a distant one is."
-  [fnn ann fnn-zone ann-zone]
-  (let [a (bins fnn fnn-zone) b (bins ann ann-zone)
+(defn- lock-counts [fnn ann]
+  (let [a (bins fnn 0) b (bins ann 0)
         scored (for [lag lag-range-s
                      :let [ks (filter #(contains? b (+ % lag)) (keys a))]
-                     :when (>= (count ks) 20)
-                     :let [x (centered (map a ks)) y (centered (map #(b (+ % lag)) ks))
-                           norm (* (dot x x) (dot y y))]]
-                 {:lag lag :samples (count ks) :norm norm
-                  :score (if (> norm 1.0e-9) (/ (dot x y) (cpp/std.sqrt (cpp/cast cpp/double norm))) 0.0)})
+                     :when (>= (count ks) min-samples)]
+                 (assoc (correlate (map a ks) (map #(b (+ % lag)) ks)) :lag lag :samples (count ks)))
         best (first (sort-by :score > scored))
         runner (first (sort-by :score > (filter #(> (abs (- (:lag %) (:lag best))) 2) scored)))
         margin (when (and best runner) (- (:score best) (:score runner)))
@@ -47,6 +56,42 @@
                      (and margin (<= margin 0.08)) :ambiguous)]
     {:offset-ms (when best (* 1000 (:lag best))) :score (:score best) :margin margin
      :samples (:samples best 0) :reason reason :locked? (nil? reason)}))
+
+(defn lock
+  "Correlate per-second zone occupancy of FNN against ANN shifted by each
+   candidate lag. Returns {:offset-ms :score :margin :samples :reason
+   :locked?}. A lock needs at least 20 shared seconds, real variation in both
+   signals, a peak score above 0.7, and a margin of 0.08 over the best lag
+   more than 2 s away. Adjacent lags always correlate, and signal cycles
+   repeat, so a nearby runner-up isn't ambiguity but a distant one is."
+  [fnn ann fnn-zone ann-zone]
+  (lock-counts (counts fnn fnn-zone) (counts ann ann-zone)))
+
+(def sync-window-s "Seconds of shared time in a sync view." 60)
+
+(defn- sync-view
+  "Both feeds' zone traffic per second on FNN's clock, ANN moved back by the
+   delay: {:state :offset-ms :fnn :ann :samples :score :suggested-ms}.
+   :fnn and :ann are equally long, oldest first, nil for a second without
+   frames. :state is :manual, :locked, or why there is no lock (:sparse, :flat,
+   :weak, :ambiguous); unlocked curves use the best candidate delay, if any.
+   :score is r at exactly this delay, nil under `min-samples` shared seconds
+   or for a flat curve. :suggested-ms is a delay the traffic locks to when a
+   manual one is more than 2 s off."
+  [fnn ann manual-ms auto]
+  (let [offset (or manual-ms (:offset-ms auto))
+        a (bins fnn 0) b (bins ann (or offset 0))
+        end (when (and (seq a) (seq b)) (min (reduce max (keys a)) (reduce max (keys b))))
+        seconds (if end (range (- end (dec sync-window-s)) (inc end)) [])
+        shared (filter #(and (contains? a %) (contains? b %)) (keys a))
+        r (when (>= (count shared) min-samples) (correlate (map a shared) (map b shared)))]
+    {:state (cond manual-ms :manual (:locked? auto) :locked :else (:reason auto))
+     :offset-ms offset
+     :fnn (mapv #(get a %) seconds) :ann (mapv #(get b %) seconds)
+     :samples (count shared)
+     :score (when (and r (> (:norm r) 1.0e-9)) (:score r))
+     :suggested-ms (when (and manual-ms (:locked? auto) (> (abs (- (:offset-ms auto) manual-ms)) 2000))
+                     (:offset-ms auto))}))
 
 (defn estimate
   "Locked ANN delay in ms, or nil."
@@ -88,18 +133,22 @@
 
 (defn status
   "One fusion pass over two camera history values. Pure; returns a map with
-   :text for display. A manual :offset-ms in config overrides correlation;
+   :text for display and :sync, a `sync-view`. A manual :offset-ms in config overrides correlation;
    otherwise the lock is re-estimated from current histories, which each
    reconnect or timeline reset empties, so a stale lock can't survive."
   [config matrix fnn ann]
   (let [f (traffic/frames fnn) a (traffic/frames ann)
+        fc (counts f (:zone (:fnn config))) ac (counts a (:zone (:ann config)))
+        ;; Also run for a manual delay, which the sync view checks against it.
+        auto (lock-counts fc ac)
         l (if-let [ms (:offset-ms config)]
             {:offset-ms ms :locked? true :manual? true}
-            (lock f a (:zone (:fnn config)) (:zone (:ann config))))
+            auto)
         lag (when (:locked? l) (:offset-ms l))
         result (aligned f a lag matrix)
         sync (if (:manual? l) (str "ANN delay " lag " ms (manual)") (lock-text l))]
     (assoc result :offset-ms lag :lock l
+           :sync (sync-view fc ac (:offset-ms config) auto)
            :text (str sync " · " (if result
                                    (str "delayed bus/truck pairs " (pr-str (:pairs result)))
                                    "local counts only · waiting for calibration and alignment")))))

@@ -64,6 +64,20 @@
         (let [cycle (mapv #(at % (if (< (mod % 8) 4) 5 0)) (range 80))
               c (fusion/lock cycle (lag cycle 20000) zone zone)]
           (check (and (not (:locked? c)) (= :ambiguous (:reason c)))))
+        ;; The sync view: ANN's curve moved back by the delay lies on FNN's.
+        (let [status (fn [ms ann] (:sync (fusion/status {:offset-ms ms :fnn {:zone zone} :ann {:zone zone}} nil {:frames xs} {:frames ann})))
+              auto (status nil (lag xs 17000))
+              right (status 17000 (lag xs 17000))
+              wrong (status 12000 (lag xs 17000))
+              part (status 1500 (lag xs 1500))
+              early (status 17000 (subvec (lag xs 17000) 0 10))]
+          (check (and (= :locked (:state auto)) (= 17000 (:offset-ms auto)) (= (:fnn auto) (:ann auto))))
+          (check (and (= fusion/sync-window-s (count (:fnn auto))) (= 55 (count (filter some? (:fnn auto))))))
+          (check (and (= :manual (:state right)) (> (:score right) 0.99) (nil? (:suggested-ms right))))
+          (check (and (= :manual (:state wrong)) (< (:score wrong) 0.7) (= 17000 (:suggested-ms wrong))))
+          (check (> (:score part) 0.99))
+          (check (and (= 10 (:samples early)) (nil? (:score early))))
+          (check (empty? (:fnn (status 17000 [])))))
         (check (re-find #"locked" (fusion/lock-text l)))
         (check (re-find #"unlocked: sparse" (fusion/lock-text (fusion/lock [] [] zone zone))))))
     (let [s {:generation 1 :frame-id 0 :acquired-ms 1000 :source-ms 5000}
