@@ -89,9 +89,12 @@
                   (do (qt/set! label :text "Starting...") (restart true))
                   (do (qt/set! label :text "Input stopped")
                       (canvas/update! view))))))
+    ;; take-latest! runs even while the input is off: it clears the engine's
+    ;; pending flag, and a flag left set would block every later notify, so
+    ;; a restarted input would never repaint.
     (engine/set-notify! ctx
       #(qt/later! 0 (fn []
-                     (when (and (qt/alive? view) @on? (engine/take-latest! ctx))
+                     (when (and (qt/alive? view) (engine/take-latest! ctx) @on?)
                        (canvas/update! view)
                        (let [s @(:state ctx) result @(:current ctx)]
                          (qt/set! label :text

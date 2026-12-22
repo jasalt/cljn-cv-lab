@@ -182,6 +182,11 @@
                 (t/click! (find-widget "input-fnn"))))
             (fn []
               (check "fnn stopped too" (and (zero? (:active @(:state (:fnn @contexts)))) (= 1 (cv/open-count))))
+              ;; The race: a frame's notify lands after the switch went off.
+              ;; It must still clear the pending flag, or ann never repaints.
+              (let [ann (:ann @contexts)] (reset! (:pending ann) true) (@(:notify ann))))
+            (fn []
+              (check "a notify while off clears pending" (not @(:pending (:ann @contexts))))
               (t/click! (find-widget "input-ann"))
               (t/click! (find-widget "input-fnn")))
             (fn []
