@@ -71,21 +71,21 @@
   [{:keys [pairs offset-ms snapshot on-change save! gate-px] :or {gate-px fusion/match-gate-px}}]
   (let [state (atom {:tool (lm/start (vec pairs)) :offset-ms offset-ms :snaps {}})
         closed? (atom false)
-        tree [:QWidget {:object-name "pairs-page" :layout [:vbox {:margins 6}]}
-              [:QWidget {:layout [:hbox {:margins 0}]}
-               [:QLabel {:text "ANN delay:"}]
-               [:QSpinBox {:id :offset :object-name "offset-ms" :minimum 0 :maximum 120000 :single-step 100
+        tree [qt/Widget {:object-name "pairs-page" :layout [:vbox {:margins 6}]}
+              [qt/Widget {:layout [:hbox {:margins 0}]}
+               [qt/Label {:text "ANN delay:"}]
+               [qt/SpinBox {:id :offset :object-name "offset-ms" :minimum 0 :maximum 120000 :single-step 100
                            :suffix " ms" :value (or offset-ms default-offset-ms) :enabled (some? offset-ms)}]
-               [:QCheckBox {:id :auto :object-name "offset-auto" :text "Estimate from traffic" :checked (nil? offset-ms)}]
-               [:QWidget {:stretch 1}]
-               [:QPushButton {:id :refresh :object-name "refresh-pictures" :text "Refresh pictures"}]
-               [:QPushButton {:id :save :object-name "save-pairs" :text "Save" :enabled (some? save!)}]]
-              [:QWidget {:layout [:hbox {:margins 0}] :stretch 1}
-               [:QWidget {:id :ann-host :layout [:vbox {:margins 0}] :stretch 1}
-                [:QLabel {:text "ANN"}]]
-               [:QWidget {:id :fnn-host :layout [:vbox {:margins 0}] :stretch 1}
-                [:QLabel {:text "FNN"}]]]
-              [:QLabel {:id :status :object-name "pairs-status" :word-wrap true}]]
+               [qt/CheckBox {:id :auto :object-name "offset-auto" :text "Estimate from traffic" :checked (nil? offset-ms)}]
+               [qt/Widget {:stretch 1}]
+               [qt/PushButton {:id :refresh :object-name "refresh-pictures" :text "Refresh pictures"}]
+               [qt/PushButton {:id :save :object-name "save-pairs" :text "Save" :enabled (some? save!)}]]
+              [qt/Widget {:layout [:hbox {:margins 0}] :stretch 1}
+               [qt/Widget {:id :ann-host :layout [:vbox {:margins 0}] :stretch 1}
+                [qt/Label {:text "ANN"}]]
+               [qt/Widget {:id :fnn-host :layout [:vbox {:margins 0}] :stretch 1}
+                [qt/Label {:text "FNN"}]]]
+              [qt/Label {:id :status :object-name "pairs-status" :word-wrap true}]]
         {root :root ids :ids} (ui/build tree)
         alive? (fn [] (and (not @closed?) (qt/alive? root)))
         canvases (atom {})

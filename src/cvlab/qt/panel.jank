@@ -13,22 +13,22 @@
             [cvlab.pipeline :as p]))
 
 (defn- param-row [k on? {:keys [key label min max id value]} on-change]
-  [:QWidget {:key key :layout [:hbox {:spacing (:spacing layout/side) :margins 0}]}
-     [:QLabel {:text label :minimum-width 18}]
-     [:QSlider {:object-name id :orientation :horizontal :stretch 1
+  [qt/Widget {:key key :layout [:hbox {:spacing (:spacing layout/side) :margins 0}]}
+     [qt/Label {:text label :minimum-width 18}]
+     [qt/Slider {:object-name id :orientation :horizontal :stretch 1
                 :minimum min :maximum max :value value :enabled on?
                 :quiet #{:value}
                 :on {:value-changed (on-change k key)}}]
-     [:QLabel {:object-name (str id "-value") :text (str value) :minimum-width 28}]])
+     [qt/Label {:object-name (str id "-value") :text (str value) :minimum-width 28}]])
 
 (defn- step-view [{k :key :keys [label on? params]} {:keys [on-toggle on-param on-remove]}]
-  [:QWidget {:key k :layout [:vbox {:spacing 2 :margins 0}]}
-     [:QWidget {:layout [:hbox {:spacing (:spacing layout/side) :margins 0}]}
-      [:QCheckBox {:object-name (str "step-" k "-on")
+  [qt/Widget {:key k :layout [:vbox {:spacing 2 :margins 0}]}
+     [qt/Widget {:layout [:hbox {:spacing (:spacing layout/side) :margins 0}]}
+      [qt/CheckBox {:object-name (str "step-" k "-on")
                    :text label
                    :checked on? :quiet #{:checked} :stretch 1
                    :on {:toggled (on-toggle k)}}]
-      [:QPushButton {:object-name (str "step-" k "-remove") :text (:remove layout/text) :maximum-width 28
+      [qt/PushButton {:object-name (str "step-" k "-remove") :text (:remove layout/text) :maximum-width 28
                      :on {:clicked (on-remove k)}}]]
      (for [param params] (param-row k on? param on-param))])
 
@@ -36,13 +36,13 @@
   "The panel description for the current pipeline. `h` is the handler set
    from `handlers`: stable closures, so unchanged branches skip reconciliation."
   [{:keys [on-add] :as h}]
-  [:QWidget {:layout [:vbox {:spacing (:spacing layout/side) :margins 0}] :object-name "panel"}
-   [:QLabel {:text (:pipeline layout/text)}]
+  [qt/Widget {:layout [:vbox {:spacing (:spacing layout/side) :margins 0}] :object-name "panel"}
+   [qt/Label {:text (:pipeline layout/text)}]
    (map #(step-view % h) (vm/panel-model @p/pipeline))
-   [:QWidget {:layout [:hbox {:spacing (:spacing layout/side) :margins 0}]}
-    [:QComboBox {:id :add-op :object-name "add-op" :items vm/add-items :stretch 1}]
-    [:QPushButton {:object-name "add" :text (:add layout/text) :on {:clicked on-add}}]]
-   [:QWidget {:stretch 1}]])
+   [qt/Widget {:layout [:hbox {:spacing (:spacing layout/side) :margins 0}]}
+    [qt/ComboBox {:id :add-op :object-name "add-op" :items vm/add-items :stretch 1}]
+    [qt/PushButton {:object-name "add" :text (:add layout/text) :on {:clicked on-add}}]]
+   [qt/Widget {:stretch 1}]])
 
 (defn handlers
   "Handlers for one mount. `add-op` returns the op chosen in the add combo.

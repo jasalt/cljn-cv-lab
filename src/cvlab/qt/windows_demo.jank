@@ -15,7 +15,7 @@
   "A canvas plus status label in parent. Returns {:canvas :status}. Clicks go
    to (on-click event)."
   [parent frame points on-click]
-  (let [status (qt/make :QLabel {:text "Left-click: add point. Right-click: clear."} parent)
+  (let [status (qt/Label {:text "Left-click: add point. Right-click: clear."} parent)
         draw (fn [_ w h]
                (let [{:keys [scale x y]} (scene/fit 640 480 w h)
                      pts (mapv (fn [[px py]] [(+ x (* scale px)) (+ y (* scale py))]) @points)]
@@ -46,16 +46,16 @@
                              (cond (= button :right) (reset! points [])
                                    (and (= button :left) point) (swap! points conj point))
                              (refresh!)))
-                win (qt/make :QWidget {:window-title "cvlab demo: main window" :layout :vbox})
-                scene-page (qt/make :QWidget {:layout :vbox})
-                open (qt/make :QPushButton {:text "Open label window"} scene-page)
+                win (qt/Widget {:window-title "cvlab demo: main window" :layout :vbox})
+                scene-page (qt/Widget {:layout :vbox})
+                open (qt/PushButton {:text "Open label window"} scene-page)
                 label-win (atom nil)]
             (swap! views assoc :main (view! scene-page frame points on-click))
             (qt/on! open :clicked
                     (fn []
                       (if (and @label-win (qt/alive? @label-win))
                         (qt/show! @label-win)
-                        (let [w (qt/make :QWidget {:window-title "cvlab demo: label window" :layout :vbox})]
+                        (let [w (qt/Widget {:window-title "cvlab demo: label window" :layout :vbox})]
                           (reset! label-win w)
                           (swap! views assoc :label (view! w frame points on-click))
                           (qt/on-event! w :close (fn [_] (swap! views dissoc :label) nil))
@@ -65,7 +65,7 @@
             ;; The label window lives and dies on its own, but not past the main one.
             (qt/on-event! win :close (fn [_] (when (and @label-win (qt/alive? @label-win)) (qt/destroy! @label-win)) nil))
             (tabs/install! win [[:scene "Scene" :scene scene-page]
-                                [:settings "Settings" :settings (qt/make :QLabel {:text "Settings page (placeholder)"})]])
+                                [:settings "Settings" :settings (qt/Label {:text "Settings page (placeholder)"})]])
             (qt/set! win :size {:width 640 :height 520})
             (qt/show! win))))
       (finally (cv/release! frame)))))

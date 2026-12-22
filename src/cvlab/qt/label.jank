@@ -87,27 +87,27 @@
         pending (atom nil)        ; a finished box waiting for its count
         drag (atom nil)           ; {:a :b} while the mouse is down
         closed? (atom false)
-        tree [:QWidget {:object-name "label-window" :window-title (str "Label: " (base-name video)) :layout [:vbox {:margins 6}]}
-              [:QLabel {:id :where :object-name "where"}]
-              [:QSlider {:id :slider :object-name "frame-slider" :orientation :horizontal
+        tree [qt/Widget {:object-name "label-window" :window-title (str "Label: " (base-name video)) :layout [:vbox {:margins 6}]}
+              [qt/Label {:id :where :object-name "where"}]
+              [qt/Slider {:id :slider :object-name "frame-slider" :orientation :horizontal
                          :minimum 0 :maximum (dec frame-total) :page-step (int (or fps 30)) :value 0}]
-              [:QWidget {:layout [:hbox {:margins 0}]}
-               [:QLabel {:text "Gate crossing:"}]
-               [:QComboBox {:id :class :object-name "event-class"
+              [qt/Widget {:layout [:hbox {:margins 0}]}
+               [qt/Label {:text "Gate crossing:"}]
+               [qt/ComboBox {:id :class :object-name "event-class"
                             :items (mapv (fn [c] {:text (name c) :value c}) event-classes)}]
-               [:QComboBox {:id :direction :object-name "event-direction"
+               [qt/ComboBox {:id :direction :object-name "event-direction"
                             :items (mapv (fn [d] {:text (name d) :value d}) event-directions)}]
-               [:QPushButton {:id :mark :object-name "mark-crossing" :text "Mark crossing"}]
-               [:QWidget {:stretch 1}]
-               [:QLabel {:text "People in box:"}]
-               [:QSpinBox {:id :people :object-name "people" :minimum 0 :maximum 5000 :value 0}]
-               [:QPushButton {:id :add-box :object-name "add-box" :text "Add box"}]]
-              [:QWidget {:layout [:hbox {:margins 0}] :stretch 1}
-               [:QWidget {:id :canvas-host :layout [:vbox {:margins 0}] :stretch 3}]
-               [:QWidget {:layout [:vbox {:margins 0}] :stretch 1}
-                [:QListWidget {:id :list :object-name "label-list" :stretch 1}]
-                [:QPushButton {:id :delete :object-name "delete-label" :text "Delete selected"}]]]
-              [:QLabel {:id :status :object-name "status" :word-wrap true}]]
+               [qt/PushButton {:id :mark :object-name "mark-crossing" :text "Mark crossing"}]
+               [qt/Widget {:stretch 1}]
+               [qt/Label {:text "People in box:"}]
+               [qt/SpinBox {:id :people :object-name "people" :minimum 0 :maximum 5000 :value 0}]
+               [qt/PushButton {:id :add-box :object-name "add-box" :text "Add box"}]]
+              [qt/Widget {:layout [:hbox {:margins 0}] :stretch 1}
+               [qt/Widget {:id :canvas-host :layout [:vbox {:margins 0}] :stretch 3}]
+               [qt/Widget {:layout [:vbox {:margins 0}] :stretch 1}
+                [qt/ListWidget {:id :list :object-name "label-list" :stretch 1}]
+                [qt/PushButton {:id :delete :object-name "delete-label" :text "Delete selected"}]]]
+              [qt/Label {:id :status :object-name "status" :word-wrap true}]]
         {win :root ids :ids} (ui/build tree)
         status! (fn [text] (when (qt/alive? (:status ids)) (qt/set! (:status ids) :text text)))
         show-where! (fn []

@@ -143,7 +143,7 @@ inline bool save(long long id, QString const &path) { return jqt::widget(id)->gr
       (reset! engine/current {:frame m :shapes (:shapes res)})
       (qt/run!
         (fn []
-          (let [win (qt/make :QWidget {:layout :vbox})
+          (let [win (qt/Widget {:layout :vbox})
                 c (canvas/make #'main/draw {:minimum-size {:width 548 :height 342} :maximum-size {:width 548 :height 342}} win)]
             (qt/show! win)
             (qt/later! 200

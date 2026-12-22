@@ -28,12 +28,12 @@ inline bool save(long long id, QString const &path) { return jqt::widget(id)->gr
 (defn -main [& _]
   (qt/run!
     (fn []
-      (let [win (qt/make :QWidget {:layout :vbox :window-title "tabs test"})
-            single (qt/make :QWidget {:layout :vbox})
-            one (tabs/install! single [[:only "Only" :live (qt/make :QLabel {:text "only"})]])
-            a (qt/make :QLabel {:text "page a" :object-name "page-a"})
-            b (qt/make :QLabel {:text "page b" :object-name "page-b"})
-            c (qt/make :QLabel {:text "page c" :object-name "page-c"})
+      (let [win (qt/Widget {:layout :vbox :window-title "tabs test"})
+            single (qt/Widget {:layout :vbox})
+            one (tabs/install! single [[:only "Only" :live (qt/Label {:text "only"})]])
+            a (qt/Label {:text "page a" :object-name "page-a"})
+            b (qt/Label {:text "page b" :object-name "page-b"})
+            c (qt/Label {:text "page c" :object-name "page-c"})
             sw (tabs/install! win [[:live "Live" :live a] [:scene "Scene" :scene b] [:settings "Settings" :settings c]])
             btn (:buttons sw)]
         (qt/show! win)

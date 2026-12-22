@@ -52,7 +52,7 @@ inline int count(long long id, QString const &c) {
                             [:image red {:fit :contain}]])
     (qt/run!
       (fn []
-        (let [win (qt/make :QWidget {:layout :vbox :window-title "canvas test"})
+        (let [win (qt/Widget {:layout :vbox :window-title "canvas test"})
               c (canvas/make #'draw {:minimum-size {:width 400 :height 200} :maximum-size {:width 400 :height 200}} win)]
           (qt/show! win)
           (steps 150

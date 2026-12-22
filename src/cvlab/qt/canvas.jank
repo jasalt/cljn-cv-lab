@@ -106,7 +106,7 @@
   ([f props parent]
    (when-not (ifn? f) (throw (ex-info "canvas: handler must be callable" {})))
    (qt/gui (fn []
-             (let [id (qt/make :CvlabCanvas props parent)
+             (let [id (CvlabCanvas props parent)
                    complete? (atom false)]
                (try
                  (qt/assoc-state! id :paint-handler f)

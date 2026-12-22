@@ -46,7 +46,7 @@
    readout in a group in `right`."
   [left right camera config-atom on-label]
   (let [config @config-atom
-        column (qt/make :QGroupBox {:title (str/upper-case (name camera)) :layout :vbox} right)
+        column (qt/GroupBox {:title (str/upper-case (name camera)) :layout :vbox} right)
         history (atom {})
         ctx (engine/make {:timestamps? true :retry (:retry config {}) :buffer-ms buffer-ms
                           :make-process #(traffic/processor camera config-atom history % analysis)})
@@ -54,11 +54,11 @@
         view (canvas/make (fn [_ w h] (draw ctx camera config-atom w h))
                           {:object-name title :minimum-size {:width 320 :height 180} :stretch 1} left)
         ;; The input's switch: unticked stops the source.
-        input (qt/make :QCheckBox {:text "Input on" :checked true :object-name (str "input-" title)
+        input (qt/CheckBox {:text "Input on" :checked true :object-name (str "input-" title)
                                    :tool-tip "Stop or start this video input"} column)
-        label (qt/make :QLabel {:word-wrap true} column)
-        retry (qt/make :QPushButton {:text "Reconnect"} column)
-        label-button (qt/make :QPushButton {:text "Label recording..." :object-name (str "label-" title)
+        label (qt/Label {:word-wrap true} column)
+        retry (qt/PushButton {:text "Reconnect"} column)
+        label-button (qt/PushButton {:text "Label recording..." :object-name (str "label-" title)
                                             :enabled (boolean (:recording config))
                                             :tool-tip "Set :recording to a video path in this camera's config"} column)
         on? (atom true)
@@ -150,33 +150,33 @@
         ;; Least squares, as the Pairs page's held-out error assumes.
         fusion-settings (atom {:config config :matrix (landmarks/matrix (vec (:pairs config)))})
         ;; The pages are chosen in the View menu, so no bar takes height from the monitors.
-        central (qt/make :QWidget {:layout [:vbox {:margins 0}] :object-name "central"})
+        central (qt/Widget {:layout [:vbox {:margins 0}] :object-name "central"})
         win (tabs/main-window! "Shibuya traffic" central)
         ;; Live page: the monitors, one above the other, on the left; every
         ;; control and readout in the panel on the right.
-        live (qt/make :QWidget {:layout [:hbox {:margins 4 :spacing 6}] :object-name "live-page"})
-        monitors (qt/make :QWidget {:layout [:vbox {:margins 0 :spacing 4}] :stretch 1 :object-name "monitors"} live)
-        panel (qt/make :QWidget {:layout [:vbox {:margins 0 :spacing 6}] :object-name "panel"
+        live (qt/Widget {:layout [:hbox {:margins 4 :spacing 6}] :object-name "live-page"})
+        monitors (qt/Widget {:layout [:vbox {:margins 0 :spacing 4}] :stretch 1 :object-name "monitors"} live)
+        panel (qt/Widget {:layout [:vbox {:margins 0 :spacing 6}] :object-name "panel"
                                  :minimum-width 400 :maximum-width 520} live)
-        global (qt/make :QGroupBox {:title "All feeds" :layout :vbox :object-name "diagnostics"} panel)
-        _ (qt/make :QLabel {:text "Analysis steps (off at start):" :tool-tip "Switch steps on one at a time and watch the fps line of each feed"} global)
+        global (qt/GroupBox {:title "All feeds" :layout :vbox :object-name "diagnostics"} panel)
+        _ (qt/Label {:text "Analysis steps (off at start):" :tool-tip "Switch steps on one at a time and watch the fps line of each feed"} global)
         step-boxes (into {} (for [[k text] analysis-steps]
-                              [k (qt/make :QCheckBox {:text text :object-name (str "analysis-" (name k))
+                              [k (qt/CheckBox {:text text :object-name (str "analysis-" (name k))
                                                       :checked (contains? @analysis k)} global)]))
-        buffer-row (qt/make :QWidget {:layout [:hbox {:margins 0}]} global)
-        _ (qt/make :QLabel {:text "Buffer:"} buffer-row)
-        buffer-box (qt/make :QSpinBox {:object-name "buffer-ms" :minimum 0 :maximum engine/max-buffer-ms
+        buffer-row (qt/Widget {:layout [:hbox {:margins 0}]} global)
+        _ (qt/Label {:text "Buffer:"} buffer-row)
+        buffer-box (qt/SpinBox {:object-name "buffer-ms" :minimum 0 :maximum engine/max-buffer-ms
                                        :single-step 500 :suffix " ms" :value @buffer-ms :stretch 1
                                        :tool-tip "Delay live feeds by this much and play frames evenly by stream time. YouTube live arrives in about 2 s bursts; 0 shows frames as they arrive."}
                             buffer-row)
-        status (qt/make :QLabel {:text "Local counts only" :word-wrap true :object-name "fusion-status"} global)
+        status (qt/Label {:text "Local counts only" :word-wrap true :object-name "fusion-status"} global)
         ;; Do the feeds line up in time? Fusion's latest sync view, about once a second.
         sync (atom nil)
         strip (canvas/make (fn [_ w h] (sync-strip/scene @sync @analysis w h))
                            {:object-name "sync-strip" :minimum-size {:width 320 :height 120}
                             :tool-tip "Objects in each camera's zone per second, ANN moved back by its delay. If the delay is right, the curves rise and fall together. Each curve is scaled to its own range; r is their correlation."}
                            global)
-        label-status (qt/make :QLabel {:object-name "label-status" :word-wrap true} global)
+        label-status (qt/Label {:object-name "label-status" :word-wrap true} global)
         ;; Runs without a matrix too: timing needs no landmark pairs.
         start-fusion! (fn []
                         (when (and (nil? @fusion) (contains? @analysis :fusion))
@@ -203,7 +203,7 @@
     ;; Label windows go with the main window.
     (qt/on-event! win :close (fn [_] (doseq [w (vals @labelers)] ((:close! w))) nil))
     (doseq [camera [:fnn :ann]] (swap! contexts assoc camera (pane! monitors panel camera (get atoms camera) open-label!)))
-    (qt/make :QWidget {:stretch 1} panel)
+    (qt/Widget {:stretch 1} panel)
     (start-fusion!)
     (qt/on! buffer-box :value-changed (fn [v] (reset! buffer-ms (long v))))
     (doseq [[k box] step-boxes]

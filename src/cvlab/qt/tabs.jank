@@ -106,16 +106,16 @@
    {:pages id :bar id :buttons {key id} :keys [key ...]}; with {:bar? false}
    there is no bar: :bar is nil and :buttons empty."
   [parent pages & [{:keys [bar?] :or {bar? true}}]]
-  (let [stack (qt/make :QStackedWidget {:object-name "pages"})
+  (let [stack (qt/StackedWidget {:object-name "pages"})
         button (fn [index [k text _ _]]
-                 [:QPushButton {:id k :object-name (str "tab-" (name k)) :text text :auto-exclusive true
+                 [qt/PushButton {:id k :object-name (str "tab-" (name k)) :text text :auto-exclusive true
                                 :checkable true :checked (zero? index)
                                 :on {:clicked (fn [] (qt/set! stack :current-index index))}}])
         {bar :root ids :ids}
         (when bar?
-          (ui/build (into [:QWidget {:object-name "tab-bar" :layout [:hbox {:margins 0 :spacing 0}]}
-                           [:QWidget {:stretch 1}]]
-                          (concat (map-indexed button pages) [[:QWidget {:stretch 1}]]))
+          (ui/build (into [qt/Widget {:object-name "tab-bar" :layout [:hbox {:margins 0 :spacing 0}]}
+                           [qt/Widget {:stretch 1}]]
+                          (concat (map-indexed button pages) [[qt/Widget {:stretch 1}]]))
                     parent))
         ids (or ids {})]
     (doseq [[k _ icon _] pages :when (ids k)] (install-icon! (ids k) icon))
@@ -149,7 +149,7 @@
   "A QMainWindow with `central` (an existing widget, made without a parent)
    as its central widget. Returns the window's id."
   [title central]
-  (let [win (qt/make :QMainWindow {:window-title title})]
+  (let [win (qt/MainWindow {:window-title title})]
     (native/with [w QMainWindow win, c QWidget central] (cpp/.setCentralWidget w c) nil)
     win))
 

@@ -21,10 +21,10 @@
 (defn -main [& _]
   (qt/run!
     (fn []
-      (let [central (qt/make :QWidget {:layout [:vbox {:margins 0}] :object-name "central"})
-            a (qt/make :QLabel {:text "page a" :object-name "page-a"})
-            b (qt/make :QLabel {:text "page b" :object-name "page-b"})
-            c (qt/make :QLabel {:text "page c" :object-name "page-c"})
+      (let [central (qt/Widget {:layout [:vbox {:margins 0}] :object-name "central"})
+            a (qt/Label {:text "page a" :object-name "page-a"})
+            b (qt/Label {:text "page b" :object-name "page-b"})
+            c (qt/Label {:text "page c" :object-name "page-c"})
             sw (tabs/install! central [[:live "Live" :live a] [:scene "Scene" :scene b] [:pairs "Pairs" :pairs c]]
                               {:bar? false})
             win (tabs/main-window! "menu test" central)

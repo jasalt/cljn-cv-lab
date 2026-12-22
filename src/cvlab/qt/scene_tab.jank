@@ -51,21 +51,21 @@
                      :tools (into {} (map (fn [[k c]] [k (tool/start (shapes/from-config c) (if (seq (:zone c)) :zone :gate))]) cameras))
                      :snaps {}})
         closed? (atom false)
-        tree [:QWidget {:object-name "scene-page" :layout [:vbox {:margins 6}]}
-              [:QWidget {:layout [:hbox {:margins 0}]}
-               [:QLabel {:text "Camera:"}]
-               [:QComboBox {:id :camera :object-name "scene-camera"
+        tree [qt/Widget {:object-name "scene-page" :layout [:vbox {:margins 6}]}
+              [qt/Widget {:layout [:hbox {:margins 0}]}
+               [qt/Label {:text "Camera:"}]
+               [qt/ComboBox {:id :camera :object-name "scene-camera"
                             :items (mapv (fn [k] {:text (name k) :value k}) camera-keys)}]
-               [:QPushButton {:id :gate :object-name "tool-gate" :text "Gate" :checkable true :auto-exclusive true}]
-               [:QPushButton {:id :zone :object-name "tool-zone" :text "Zone" :checkable true :auto-exclusive true}]
-               [:QPushButton {:id :mask :object-name "tool-mask" :text "Mask" :checkable true :auto-exclusive true}]
-               [:QPushButton {:id :new-mask :object-name "new-mask" :text "New mask"}]
-               [:QPushButton {:id :delete :object-name "delete-shape" :text "Delete shape"}]
-               [:QWidget {:stretch 1}]
-               [:QPushButton {:id :refresh :object-name "refresh-picture" :text "Refresh picture"}]
-               [:QPushButton {:id :save :object-name "save-scene" :text "Save" :enabled (boolean save!)}]]
-              [:QWidget {:id :canvas-host :layout [:vbox {:margins 0}] :stretch 1}]
-              [:QLabel {:id :status :object-name "scene-status" :word-wrap true}]]
+               [qt/PushButton {:id :gate :object-name "tool-gate" :text "Gate" :checkable true :auto-exclusive true}]
+               [qt/PushButton {:id :zone :object-name "tool-zone" :text "Zone" :checkable true :auto-exclusive true}]
+               [qt/PushButton {:id :mask :object-name "tool-mask" :text "Mask" :checkable true :auto-exclusive true}]
+               [qt/PushButton {:id :new-mask :object-name "new-mask" :text "New mask"}]
+               [qt/PushButton {:id :delete :object-name "delete-shape" :text "Delete shape"}]
+               [qt/Widget {:stretch 1}]
+               [qt/PushButton {:id :refresh :object-name "refresh-picture" :text "Refresh picture"}]
+               [qt/PushButton {:id :save :object-name "save-scene" :text "Save" :enabled (boolean save!)}]]
+              [qt/Widget {:id :canvas-host :layout [:vbox {:margins 0}] :stretch 1}]
+              [qt/Label {:id :status :object-name "scene-status" :word-wrap true}]]
         {root :root ids :ids} (ui/build tree)
         current-tool (fn [] (get-in @state [:tools (:camera @state)]))
         current-snap (fn [] (get-in @state [:snaps (:camera @state)]))
