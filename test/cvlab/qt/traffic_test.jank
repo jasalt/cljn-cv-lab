@@ -114,6 +114,10 @@
               (check "the processor's config has the new zone"
                      (= 3 (count (:zone @(get-in @app/switcher [:atoms :fnn])))))
               (check "ann is untouched" (= ann-zone (:zone @(get-in @app/switcher [:atoms :ann]))))
+              (check "fusion's config has the new zone"
+                     (= 3 (count (get-in @(:fusion-settings @app/switcher) [:config :fnn :zone]))))
+              (check "fusion's ann zone is untouched"
+                     (= ann-zone (get-in @(:fusion-settings @app/switcher) [:config :ann :zone])))
               (t/click! (qt/find (:root @app/scene-page) "save-scene")))
             (fn []
               (let [saved (sf/load! scene-path)]

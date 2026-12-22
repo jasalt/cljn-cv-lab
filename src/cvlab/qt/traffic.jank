@@ -217,8 +217,10 @@
                   :order [:fnn :ann]
                   :snapshot snapshot
                   :on-change (fn [camera finished]
-                               (swap! (get atoms camera)
-                                      (fn [c] (merge (apply dissoc c shapes/keys-of-interest) finished))))
+                               (let [c (swap! (get atoms camera)
+                                              (fn [c] (merge (apply dissoc c shapes/keys-of-interest) finished)))]
+                                 ;; Fusion's offset lock reads the zones from its own config.
+                                 (swap! fusion-settings assoc-in [:config camera] c)))
                   :save! (when scene-path (fn [shapes] (save-all! shapes @pairs-now)))})
           ppage (pairs-tab/make!
                   {:pairs (:pairs config) :offset-ms (:offset-ms config)
