@@ -161,6 +161,7 @@
               ;; Switching steps off: no detect/track timings, fusion stops.
               (t/click! (find-widget "analysis-detect"))
               (t/click! (find-widget "analysis-track"))
+              (t/click! (find-widget "analysis-history"))
               (t/click! (find-widget "analysis-fusion")))
             (fn []
               ;; Sampled once a second, so checked late.
@@ -169,6 +170,8 @@
               (check "no detect timing once off"
                      (let [t (:timings @(:current (:fnn @contexts)))] (not (or (contains? t :detect) (contains? t :track)))))
               (check "fusion stopped" (nil? @app/fusion))
+              (check "history off empties it" (every? #(empty? (:frames @(:history %))) (vals @contexts)))
+              (t/click! (find-widget "analysis-history"))
               (t/click! (find-widget "analysis-fusion")))
             (fn []
               (check "fusion back on" (some? @app/fusion))

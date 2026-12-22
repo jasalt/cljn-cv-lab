@@ -169,6 +169,10 @@
           (check (= #{:record :history :track} (set (keys (:timings r)))))
           (check (= 1 (count (clojure.string/split-lines (slurp file)))))
           (check (= 1 (count (traffic/frames @history)))))
+        ;; History off empties it, so fusion can't use the old positions.
+        (reset! enabled #{:track})
+        (process img (stamp 200))
+        (check (empty? (traffic/frames @history)))
         (let [r ((traffic/processor :fnn {:record file} (atom {}) 1) img (stamp 0))]
           (check (contains? (:timings r) :track)))
         (finally (cv/release! img))))

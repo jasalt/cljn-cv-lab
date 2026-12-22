@@ -140,7 +140,8 @@
    enabled (optional): an atom holding the set of `steps` to run, read every
    frame; without it all run. An off step is skipped: :detect gives no
    objects, :track keeps tracks and totals as they were, :view-check keeps
-   the last verdict, :history adds nothing for fusion, :record writes
+   the last verdict, :history off empties the history (fusion must not
+   keep matching positions from before it was switched off), :record writes
    nothing. Each result has :timings {step ms} for the steps that ran."
   ([camera config-in history generation] (processor camera config-in history generation nil))
   ([camera config-in history generation enabled-in]
@@ -185,7 +186,9 @@
                     :else (assoc @tracker :latest obs :now {}))
             latest (:latest state)]
         (when (and record (on? :record)) (timed :record #(spit record (str (pr-str obs) "\n") :append true)))
-        (when (and (not suspended?) (on? :history))
+        (cond
+          (not (on? :history)) (when (seq (frames @history)) (own! history generation (constantly [])))
+          (not suspended?)
           (timed :history
             #(own! history generation (fn [xs] (conj (vec (drop-while (fn [o] (< (:acquired-ms o) (- t 90000))) xs)) latest)))))
         {:frame frame :observation latest :timings @timings
