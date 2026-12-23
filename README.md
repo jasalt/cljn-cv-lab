@@ -20,7 +20,7 @@ https://github.com/user-attachments/assets/9deae54a-1dc1-4ade-b374-be023b270652
 ## Quick start
 
 You need [Nix](https://nixos.org/download/) with flakes enabled, on Linux
-(x86-64) or an Apple Silicon Mac. The compiler and GUI bindings come from sibling
+(x86-64) or an Apple Silicon Mac. The GUI bindings come from sibling
 checkouts, so [set those up first](docs/setup.md). Then:
 
 ```sh

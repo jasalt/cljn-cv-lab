@@ -1,12 +1,12 @@
 # Setup and running
 
 On Linux (x86-64) and macOS (Apple Silicon), use Nix with `nix-command` and
-`flakes` enabled. The flake pins Dear ImGui from GitHub and expects sibling
-checkouts for the rest (the pinned revisions carry the macOS fixes):
+`flakes` enabled. The flake pins the compiler and Dear ImGui from GitHub and
+expects sibling checkouts of the two GUI bindings:
 
 | Input | Source | Revision |
 |---|---|---|
-| `jank` | ../clojurenative, branch `llm-macos-fixes` (with submodules) | `8b6e309` |
+| `jank` | clojurenative/clojurenative, `main` (with submodules) | `1341afc` |
 | `cljn-qt` | ../cljn-qt | `e325a63` |
 | `jank-imgui` | ../jank-imgui | `424e641` |
 | `imgui` | ocornut/imgui (Dear ImGui) | `d15966f` |
@@ -14,7 +14,6 @@ checkouts for the rest (the pinned revisions carry the macOS fixes):
 Clone them side by side:
 
 ```sh
-git clone --recurse-submodules -b llm-macos-fixes https://github.com/jasalt/clojurenative.git
 git clone https://github.com/jasalt/cljn-qt.git
 git clone https://github.com/kylc/jank-imgui.git
 git clone https://github.com/jasalt/cljn-cv-lab.git
@@ -22,6 +21,10 @@ cd cljn-cv-lab
 ```
 
 The first `nix develop` also builds the compiler if it isn't in your Nix store.
+On macOS the flake adds one patch, `nix/jank-macos-future-gc.patch`: without it,
+background threads crash with `Collecting from unknown thread`
+([draft issue](upstream-issues/2026-12-23-macos-future-gc-registration/README.md)).
+To move to a newer compiler, run `nix flake update jank`.
 
 macOS status: the `core` and `qt` suites pass offscreen (aarch64-darwin,
 OpenCV 4.13, Qt 6.12), including the AOT `qt.main` binary. The `imgui`
@@ -79,7 +82,8 @@ with initialized submodules:
 nix develop --override-input jank 'git+file:../clojurenative?submodules=1' --no-write-lock-file
 ```
 
-This leaves `flake.lock` unchanged. Run `bb clean` when switching compilers
+This leaves `flake.lock` unchanged. On macOS the patch is applied to that checkout
+too, so the build fails if the checkout already contains the fix. Run `bb clean` when switching compilers
 to avoid reusing old AOT binaries.
 
 ## NixOS workaround: ImGui fails to get an EGL display

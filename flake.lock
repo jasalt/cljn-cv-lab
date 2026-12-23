@@ -57,20 +57,20 @@
         "nixpkgs": "nixpkgs"
       },
       "locked": {
-        "lastModified": 1797696882,
-        "narHash": "sha256-0fAxlO8cioMQDQGpkv3t9uEaPQYnzdZm54HUqL47deQ=",
-        "ref": "llm-macos-fixes",
-        "rev": "8b6e30961d28c98954981469cd4079501180d211",
-        "revCount": 5137,
+        "lastModified": 1797983242,
+        "narHash": "sha256-9epFQJvXBApvmpfAXKK+g/E4+oi+gO0oEHeCdWgwGXs=",
+        "ref": "main",
+        "rev": "1341afcda5fd97815d4f0ee6c17a46f4b10536b5",
+        "revCount": 5138,
         "submodules": true,
         "type": "git",
-        "url": "file:../clojurenative"
+        "url": "https://github.com/clojurenative/clojurenative.git"
       },
       "original": {
-        "ref": "llm-macos-fixes",
+        "ref": "main",
         "submodules": true,
         "type": "git",
-        "url": "file:../clojurenative"
+        "url": "https://github.com/clojurenative/clojurenative.git"
       }
     },
     "jank-imgui": {

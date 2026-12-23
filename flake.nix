@@ -2,9 +2,8 @@
   description = "Development shell for cljn-cv-lab";
 
   inputs = {
-    # Local sibling checkout on the llm-macos-fixes branch: carries the
-    # aarch64-darwin fixes (GC thread registration, AOT -l paths, LLVM pin).
-    jank.url = "git+file:../clojurenative?ref=llm-macos-fixes&submodules=1";
+    # Upstream main; the outputs add one patch that macOS still needs.
+    jank.url = "git+https://github.com/clojurenative/clojurenative.git?ref=main&submodules=1";
     # Keep the JIT, native libraries and Qt on one C library.
     nixpkgs.follows = "jank/nixpkgs";
     # Sources only (flake = false): local siblings, which carry the macOS
@@ -26,7 +25,11 @@
           isLinux = pkgs.stdenv.hostPlatform.isLinux;
           qt = pkgs.qt6;
           plugins = qt.qtbase.qtPluginPrefix;
-          compiler = jank.packages.${system}.default;
+          # Drop the patch once upstream registers future threads on macOS.
+          compiler = jank.packages.${system}.default.overrideAttrs (old:
+            pkgs.lib.optionalAttrs (!isLinux) {
+              patches = (old.patches or [ ]) ++ [ ./nix/jank-macos-future-gc.patch ];
+            });
           qtLibdir = "${qt.qtbase}/lib";
           # Qt on macOS recurses into its own include_next shims when the bare
           # include dir is on -I; expose module Headers under their canonical
