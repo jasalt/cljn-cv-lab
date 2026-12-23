@@ -2,7 +2,7 @@
   description = "Development shell for cljn-cv-lab";
 
   inputs = {
-    # Upstream main; the outputs add one patch that macOS still needs.
+    # Upstream main, unpatched; the outputs add one compiler flag on macOS.
     jank.url = "git+https://github.com/clojurenative/clojurenative.git?ref=main&submodules=1";
     # Keep the JIT, native libraries and Qt on one C library.
     nixpkgs.follows = "jank/nixpkgs";
@@ -25,10 +25,15 @@
           isLinux = pkgs.stdenv.hostPlatform.isLinux;
           qt = pkgs.qt6;
           plugins = qt.qtbase.qtPluginPrefix;
-          # Drop the patch once upstream registers future threads on macOS.
+          # Unmodified upstream source. On macOS, Nix's libc++ headers otherwise
+          # leave future threads unknown to the GC, which aborts. Drop the flag
+          # once this is fixed: https://github.com/clojurenative/clojurenative/issues/1276
           compiler = jank.packages.${system}.default.overrideAttrs (old:
             pkgs.lib.optionalAttrs (!isLinux) {
-              patches = (old.patches or [ ]) ++ [ ./nix/jank-macos-future-gc.patch ];
+              NIX_CFLAGS_COMPILE = toString [
+                (old.NIX_CFLAGS_COMPILE or "")
+                "-D_LIBCPP_REMOVE_TRANSITIVE_INCLUDES"
+              ];
             });
           qtLibdir = "${qt.qtbase}/lib";
           # Qt on macOS recurses into its own include_next shims when the bare

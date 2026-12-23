@@ -21,10 +21,20 @@ cd cljn-cv-lab
 ```
 
 The first `nix develop` also builds the compiler if it isn't in your Nix store.
-On macOS the flake adds one patch, `nix/jank-macos-future-gc.patch`: without it,
-background threads crash with `Collecting from unknown thread`
-([draft issue](upstream-issues/2026-12-23-macos-future-gc-registration/README.md)).
-To move to a newer compiler, run `nix flake update jank`.
+The compiler source is unmodified upstream. On macOS the flake builds it with
+`-D_LIBCPP_REMOVE_TRANSITIVE_INCLUDES`: without that flag, background threads
+crash with `Collecting from unknown thread`
+([#1276](https://github.com/clojurenative/clojurenative/issues/1276),
+[notes](upstream-issues/2026-12-23-macos-future-gc-registration/README.md)).
+
+To move to a newer compiler, update the pin, then check on macOS that the flag
+still works (it should print `gc futures ok`) and run the tests:
+
+```sh
+nix flake update jank
+nix develop -c docs/upstream-issues/2026-12-23-macos-future-gc-registration/run.sh
+nix develop -c bb test
+```
 
 macOS status: the `core` and `qt` suites pass offscreen (aarch64-darwin,
 OpenCV 4.13, Qt 6.12), including the AOT `qt.main` binary. The `imgui`
@@ -82,9 +92,8 @@ with initialized submodules:
 nix develop --override-input jank 'git+file:../clojurenative?submodules=1' --no-write-lock-file
 ```
 
-This leaves `flake.lock` unchanged. On macOS the patch is applied to that checkout
-too, so the build fails if the checkout already contains the fix. Run `bb clean` when switching compilers
-to avoid reusing old AOT binaries.
+This leaves `flake.lock` unchanged. Run `bb clean` when switching compilers to
+avoid reusing old AOT binaries.
 
 ## NixOS workaround: ImGui fails to get an EGL display
 
