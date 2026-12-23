@@ -156,13 +156,17 @@
         ;; control and readout in the panel on the right.
         live (qt/Widget {:layout [:hbox {:margins 4 :spacing 6}] :object-name "live-page"})
         monitors (qt/Widget {:layout [:vbox {:margins 0 :spacing 4}] :stretch 1 :object-name "monitors"} live)
-        panel (qt/Widget {:layout [:vbox {:margins 0 :spacing 6}] :object-name "panel"
-                                 :minimum-width 400 :maximum-width 520} live)
+        ;; It scrolls when the window is too low for all of it.
+        scroll (qt/ScrollArea {:object-name "panel-scroll" :widget-resizable true
+                               :minimum-width 420 :maximum-width 540} live)
+        panel (qt/Widget {:layout [:vbox {:margins 0 :spacing 6}] :object-name "panel"} scroll)
         global (qt/GroupBox {:title "All feeds" :layout :vbox :object-name "diagnostics"} panel)
         _ (qt/Label {:text "Analysis steps (off at start):" :tool-tip "Switch steps on one at a time and watch the fps line of each feed"} global)
-        step-boxes (into {} (for [[k text] analysis-steps]
+        steps-grid (qt/Widget {:layout [:grid {:margins 0}]} global)
+        step-boxes (into {} (for [[i [k text]] (map-indexed vector analysis-steps)]
                               [k (qt/CheckBox {:text text :object-name (str "analysis-" (name k))
-                                                      :checked (contains? @analysis k)} global)]))
+                                                      :checked (contains? @analysis k)
+                                                      :cell [(quot i 2) (rem i 2)]} steps-grid)]))
         buffer-row (qt/Widget {:layout [:hbox {:margins 0}]} global)
         _ (qt/Label {:text "Buffer:"} buffer-row)
         buffer-box (qt/SpinBox {:object-name "buffer-ms" :minimum 0 :maximum engine/max-buffer-ms

@@ -58,7 +58,7 @@
               ;; Monitors one above the other on the left, controls on the right.
               (let [geo (fn [id] (let [p (qt/get id :pos) z (qt/get id :size)] {:x (:x p) :y (:y p) :w (:width z) :h (:height z)}))
                     fnn (geo (find-widget "fnn")) ann (geo (find-widget "ann"))
-                    panel (geo (find-widget "panel"))]
+                    panel (geo (find-widget "panel-scroll"))]
                 (check "monitors share a column" (= (:x fnn) (:x ann)))
                 (check "fnn above ann" (< (+ (:y fnn) (:h fnn)) (:y ann)))
                 (check "monitors have equal height" (< (abs (- (:h fnn) (:h ann))) 3))
