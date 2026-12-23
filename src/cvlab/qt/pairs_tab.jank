@@ -18,7 +18,9 @@
            :on-change (fn [{:keys [pairs offset-ms]}])  ; after every edit
            :save! (fn [{:keys [pairs offset-ms]}])      ; returns the path; throws to refuse
            :gate-px 35})
-   -> {:root :ids :state :refresh! :close! :canvases {:ann :fnn}}"
+   -> {:root :ids :state :refresh! :set-offset! :close! :canvases {:ann :fnn}}
+   (set-offset! ms-or-nil) sets the offset from elsewhere, as the box and the
+   checkbox do; on-change follows."
   (:require [cljn-qt.core :as qt]
             [cljn-qt.ui :as ui]
             [cvlab.landmarks :as lm]
@@ -29,6 +31,7 @@
 
 (def grab-radius-px 10.0)
 (def default-offset-ms 20000)
+(def offset-limit-ms "Offsets run from minus this to this." 30000)
 
 (def colors {:pair "#ffd54f" :worst "#ff5252" :selected "#ffffff" :pending "#4dd0e1" :error "#ff8a65"})
 
@@ -73,8 +76,8 @@
         closed? (atom false)
         tree [qt/Widget {:object-name "pairs-page" :layout [:vbox {:margins 6}]}
               [qt/Widget {:layout [:hbox {:margins 0}]}
-               [qt/Label {:text "ANN delay:"}]
-               [qt/SpinBox {:id :offset :object-name "offset-ms" :minimum 0 :maximum 120000 :single-step 100
+               [qt/Label {:text "ANN offset:" :tool-tip "Positive: ANN arrives later than FNN. Negative: earlier."}]
+               [qt/SpinBox {:id :offset :object-name "offset-ms" :minimum (- offset-limit-ms) :maximum offset-limit-ms :single-step 100
                            :suffix " ms" :value (or offset-ms default-offset-ms) :enabled (some? offset-ms)}]
                [qt/CheckBox {:id :auto :object-name "offset-auto" :text "Estimate from traffic" :checked (nil? offset-ms)}]
                [qt/Widget {:stretch 1}]
@@ -110,6 +113,11 @@
                       (when (not= ms (:offset-ms @state))
                         (swap! state assoc :offset-ms ms)
                         (when on-change (on-change (settings)))))
+        show-offset! (fn [ms]
+                       (when (alive?)
+                         (qt/set-quiet! (:auto ids) :checked (nil? ms))
+                         (qt/set! (:offset ids) :enabled (some? ms))
+                         (when ms (qt/set-quiet! (:offset ids) :value ms))))
         refresh! (fn [& [force?]]
                    (when (alive?)
                      (doseq [camera [:ann :fnn]]
@@ -169,4 +177,5 @@
                 (catch cpp/jank.runtime.object_ref e
                   (show-status! (str "NOT SAVED: " (or (ex-message e) "could not write the scene file")))))))
     (sync!)
-    {:root root :ids ids :state state :refresh! refresh! :close! close! :canvases @canvases}))
+    {:root root :ids ids :state state :refresh! refresh! :close! close!
+     :set-offset! (fn [ms] (show-offset! ms) (set-offset! ms)) :canvases @canvases}))
