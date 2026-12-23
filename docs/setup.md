@@ -1,7 +1,7 @@
 # Setup and running
 
 On Linux (x86-64) and macOS (Apple Silicon), use Nix with `nix-command` and
-`flakes` enabled. The flake pins the compiler and Dear ImGui from GitHub and
+`flakes` enabled. The flake pins the compiler, Dear ImGui and cljn-datastar from GitHub and
 expects sibling checkouts of the two GUI bindings:
 
 | Input | Source | Revision |
@@ -10,6 +10,7 @@ expects sibling checkouts of the two GUI bindings:
 | `cljn-qt` | ../cljn-qt | `e325a63` |
 | `jank-imgui` | ../jank-imgui | `424e641` |
 | `imgui` | ocornut/imgui (Dear ImGui) | `d15966f` |
+| `cljn-datastar` | [jasalt/cljn-datastar](https://github.com/jasalt/cljn-datastar) (web server and Datastar SDK) | `b98aaf5` |
 
 Clone them side by side:
 
@@ -51,10 +52,11 @@ QIOSurfaceGraphicsBuffer ... -536870206` error; GPU access is optional. See
 for the profile and launch command.
 
 `nix develop` provides Babashka and the compiler, and sets `CLJN_QT_SRC`,
-`JANK_IMGUI_SRC` and `CVLAB_IMGUI_SRC` to the pinned sources in the Nix store.
+`JANK_IMGUI_SRC`, `CLJN_DATASTAR_SRC` and `CVLAB_IMGUI_SRC` to the pinned sources in the Nix store.
 The shell follows ClojureNative's nixpkgs revision for Qt, OpenCV and Mesa.
 
-If the build reports `CvlabCanvas could not be resolved`, the shell is older
+If the build reports `CvlabCanvas could not be resolved` or that
+`CLJN_DATASTAR_SRC does not point at a checkout`, the shell is older
 than the pinned cljn-qt: leave it and run `nix develop` again. If it persists,
 `unset CLJN_QT_SRC` first.
 
@@ -70,7 +72,7 @@ nix develop -c bb dev qt --youtube 'https://www.youtube.com/watch?v=dfVK7ld38Ys'
 nix develop -c bb run qt.main        # AOT binary target/qt.main (no nREPL)
 nix develop -c bb run imgui.main     # AOT binary target/imgui.main
 nix develop -c bb release             # macOS standalone .app + zip in release/
-nix develop -c bb test               # all tests (or core / qt / imgui / names); no ImGui on macOS
+nix develop -c bb test               # all tests (or core / qt / web / imgui / names); no ImGui on macOS
 nix develop -c bb check:boundary     # toolkit isolation; runs first in bb test
 nix develop -c bb test:bb            # build tooling tests
 nix develop -c bb overlay:test       # jank-imgui overlay checks and tests
@@ -83,8 +85,8 @@ Set `CVLAB_JOBS=2` (or another positive integer) to build test targets in
 parallel. The default is one compiler job to limit memory use; tests run
 sequentially regardless of the build limit.
 
-To use a local checkout of cljn-qt or jank-imgui, set `CLJN_QT_SRC` or
-`JANK_IMGUI_SRC` to its `src` directory before `nix develop`; the shell keeps
+To use a local checkout of cljn-qt, jank-imgui or cljn-datastar, set
+`CLJN_QT_SRC`, `JANK_IMGUI_SRC` or `CLJN_DATASTAR_SRC` to its `src` directory before `nix develop`; the shell keeps
 values that are already set. To work on the compiler locally, use a checkout
 with initialized submodules:
 

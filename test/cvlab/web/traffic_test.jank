@@ -1,0 +1,29 @@
+(ns cvlab.web.traffic-test
+  (:include "cstdlib")
+  (:require [clojure.string :as str] [cljn-datastar.http :as http]
+            [cvlab.live :as live] [cvlab.web.traffic :as web]))
+
+(defn check [label ok] (when-not ok (throw (ex-info (str "web: " label) {}))))
+(defn rejects? [args] (try (web/parse-args args) false (catch cpp/jank.runtime.object_ref _ true)))
+
+(def port 18093)
+
+(defn -main [& _]
+  (check "loopback by default" (= {:host "127.0.0.1" :port 8080} (web/parse-args [])))
+  (check "config and overrides in any order"
+         (= {:host "0.0.0.0" :port 9000 :config "a.edn"} (web/parse-args ["--port" "9000" "a.edn" "--host" "0.0.0.0"])))
+  (doseq [bad [["--port"] ["--port" "x"] ["--host"] ["--what"] ["a.edn" "b.edn"]]]
+    (check (str "rejects " (pr-str bad)) (rejects? bad)))
+  (check "loopback" (= [true true false false] (map web/loopback? ["127.0.0.1" "::1" "0.0.0.0" "192.168.1.2"])))
+  (let [handler (web/handler (assoc-in live/demo [:ann :source] {:kind :youtube :url "https://x/?a=1&b=<2>"}))
+        get* (fn [uri method] (handler {:uri uri :request-method method}))
+        {:keys [status body]} (get* "/" :get)]
+    (check "page lists both feeds" (and (= 200 status) (str/includes? body "id=\"fnn\"") (str/includes? body "id=\"ann\"")))
+    (check "config text is escaped" (str/includes? body "youtube https://x/?a=1&amp;b=&lt;2&gt;"))
+    (check "other paths and methods" (= [404 405] [(:status (get* "/x" :get)) (:status (get* "/" :post))]))
+    (let [stop (http/run-server handler {:port port})
+          fetch (str "curl -sf -m 5 http://127.0.0.1:" port "/ | grep -q 'Shibuya traffic'")]
+      (try (check "serves over HTTP" (zero? (cpp/system fetch)))
+           (finally (stop)))
+      (check "stopped" (not (zero? (cpp/system fetch))))))
+  (println "web traffic app options, page and server passed"))

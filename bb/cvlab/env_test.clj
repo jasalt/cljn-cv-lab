@@ -13,8 +13,8 @@
   (is (every? #(= :qt (:flavour (val %))) (tests/select-tests ["qt"])))
   (is (thrown? Exception (tests/select-tests ["missing"])))
   (let [flavours (fn [macos?] (set (map (comp :flavour val) (tests/select-tests [] {:macos? macos?}))))]
-    (is (= #{:core :qt} (flavours true)))
-    (is (= #{:core :qt :imgui :imgui-overlay} (flavours false)))))
+    (is (= #{:core :qt :web} (flavours true)))
+    (is (= #{:core :qt :web :imgui :imgui-overlay} (flavours false)))))
 
 (deftest build-job-limit
   (is (= 1 (tests/job-limit nil)))

@@ -1,0 +1,56 @@
+(ns cvlab.web.traffic
+  "The traffic app in a browser: `traffic.web [config.edn] [--host A] [--port N]`.
+   No Qt or ImGui, so it runs without a display. For now a page that lists the
+   feeds; video and controls follow (bd cljn-cv-lab-7u9)."
+  (:require [clojure.string :as str]
+            [cljn-datastar.core :as d*]
+            [cljn-datastar.html :as h]
+            [cljn-datastar.http :as http]
+            [cvlab.live :as live]))
+
+(def usage "usage: traffic.web [config.edn] [--host ADDRESS] [--port N]")
+
+(defn parse-args [args]
+  (loop [[a b & more :as args] args opts {:host "127.0.0.1" :port 8080}]
+    (cond
+      (empty? args) opts
+      (and (= a "--host") b) (recur more (assoc opts :host b))
+      (and (= a "--port") b (re-find #"^\d{1,5}$" b)) (recur more (assoc opts :port (parse-long b)))
+      (or (:config opts) (str/starts-with? a "--")) (throw (ex-info (str usage ", got " a) {:arg a}))
+      :else (recur (rest args) (assoc opts :config a)))))
+
+(defn loopback? [host] (boolean (re-find #"^(127\.|::1$)" host)))
+
+(defn- source-text [{:keys [kind url path index]}]
+  (str (name kind) (when-let [detail (or url path index)] (str " " detail))))
+
+(defn page [config]
+  (h/html
+    (h/raw "<!doctype html>")
+    [:html {:lang "en"}
+     [:head
+      [:meta {:charset "utf-8"}]
+      [:meta {:name "viewport" :content "width=device-width,initial-scale=1"}]
+      [:title "Shibuya traffic"]
+      [:script {:type "module" :src d*/CDN-url}]]
+     [:body
+      [:h1 "Shibuya traffic"]
+      (for [camera live/cameras]
+        [:section {:id (name camera)}
+         [:h2 (str/upper-case (name camera))]
+         [:p (source-text (:source (get config camera)))]])]]))
+
+(defn handler [config]
+  (fn [{:keys [uri request-method]}]
+    (cond
+      (not= "/" uri) {:status 404 :headers {"Content-Type" "text/plain"} :body "Not found"}
+      (not (#{:get :head} request-method)) {:status 405 :headers {"Allow" "GET, HEAD"} :body ""}
+      :else {:status 200 :headers {"Content-Type" "text/html; charset=utf-8"} :body (page config)})))
+
+(defn -main [& args]
+  (let [{:keys [host port config]} (parse-args args)
+        config (if config (read-string (slurp config)) live/demo)]
+    (when-not (loopback? host)
+      (println "Warning: there is no login or encryption; anyone who can reach" host "can use this app"))
+    (println (str "Serving on http://" (if (str/includes? host ":") (str "[" host "]") host) ":" port))
+    (http/run-server (handler config) {:host host :port port :join? true})))

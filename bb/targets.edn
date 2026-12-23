@@ -9,6 +9,8 @@
  "traffic-test" {:ns cvlab.traffic-test :flavour :core :success "^traffic passed$"}
  "live-test" {:ns cvlab.live-test :flavour :core :success "^live settings, offset, readouts and drawing passed$"}
  "traffic.main" {:ns cvlab.qt.traffic :flavour :qt}
+ "traffic.web" {:ns cvlab.web.traffic :flavour :web}
+ "web.traffic-test" {:ns cvlab.web.traffic-test :flavour :web :success "^web traffic app options, page and server passed$"}
  "replay.main" {:ns cvlab.replay :flavour :core}
  "tracker-bench" {:ns cvlab.tracker-bench :flavour :qt}
  "playout-bench" {:ns cvlab.playout-bench :flavour :qt}

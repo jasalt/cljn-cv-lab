@@ -1,5 +1,21 @@
 {
   "nodes": {
+    "cljn-datastar": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1798060843,
+        "narHash": "sha256-wVMEI/4U/6/21StIY6t9XazQ+1j9M+228UqZUDqU4Ss=",
+        "owner": "jasalt",
+        "repo": "cljn-datastar",
+        "rev": "b98aaf56ff2aca68d53f5647be8cd99315949cbb",
+        "type": "github"
+      },
+      "original": {
+        "owner": "jasalt",
+        "repo": "cljn-datastar",
+        "type": "github"
+      }
+    },
     "cljn-qt": {
       "flake": false,
       "locked": {
@@ -122,6 +138,7 @@
     },
     "root": {
       "inputs": {
+        "cljn-datastar": "cljn-datastar",
         "cljn-qt": "cljn-qt",
         "imgui": "imgui",
         "jank": "jank",

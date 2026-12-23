@@ -75,12 +75,15 @@
 
 (defn imgui-src [] (pinned-src "JANK_IMGUI_SRC" "imgui/ui.jank"))
 
+(defn datastar-src [] (pinned-src "CLJN_DATASTAR_SRC" "cljn_datastar/http.jank"))
+
 (defn module-path [{:keys [flavour example]}]
   (let [app ["src" "test"]
         overlay ["ext/jank-imgui/src" "ext/jank-imgui/test"]]
     (case flavour
       :core app
       :qt (conj app "bench" (qt-src))
+      :web (conj app (datastar-src))
       :imgui (conj (into app overlay) (imgui-src))
       :imgui-overlay (if (= example :upstream)
                        [(imgui-src) (str (fs/parent (imgui-src)) "/examples")]
@@ -95,6 +98,8 @@
                     ["-lopencv_core" "-L" (str (fs/absolutize "target")) (lib-flag "cvlab")
                      "-I" (str (fs/absolutize "src")) "-I" (str (fs/absolutize "native"))]))
           (when (= flavour :qt) [(lib-flag "cvlab_qt") "-I" (qt-src)])
+          (when (= flavour :web)
+            (concat ["-I" (datastar-src)] (jank-flags (pkg "--cflags-only-I" "--libs-only-L" "libevent")) ["-levent"]))
           (when (#{:imgui :imgui-overlay} flavour)
             (let [root (fs/absolutize "target/deps/imgui")]
               (concat ["-I" (str root "/include") "-I" (str root "/include/backends")
