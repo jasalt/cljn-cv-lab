@@ -38,8 +38,9 @@
 (def min-samples "Shared seconds a correlation needs." 20)
 
 (def lag-range-s
-  "Candidate ANN delays in whole seconds; the white truck put it near 20."
-  (range 10 31))
+  "Candidate ANN offsets in whole seconds, negative when ANN arrives first.
+   The white truck put the live feeds near 20."
+  (range -30 31))
 
 (defn- lock-counts [fnn ann]
   (let [a (bins fnn 0) b (bins ann 0)
@@ -47,15 +48,25 @@
                      :let [ks (filter #(contains? b (+ % lag)) (keys a))]
                      :when (>= (count ks) min-samples)]
                  (assoc (correlate (map a ks) (map #(b (+ % lag)) ks)) :lag lag :samples (count ks)))
+        ;; A few shared seconds fit by chance: an offset needs at least half
+        ;; the shared time of the best covered one.
+        most (reduce max 0 (map :samples scored))
+        scored (filter #(>= (* 2 (:samples %)) most) scored)
         best (first (sort-by :score > scored))
         runner (first (sort-by :score > (filter #(> (abs (- (:lag %) (:lag best))) 2) scored)))
         margin (when (and best runner) (- (:score best) (:score runner)))
         reason (cond (nil? best) :sparse
                      (<= (:norm best) 1.0e-9) :flat
                      (<= (:score best) 0.7) :weak
+                     ;; Still rising at the end of the range: not a peak.
+                     (#{(first lag-range-s) (last lag-range-s)} (:lag best)) :weak
                      (and margin (<= margin 0.08)) :ambiguous)]
     {:offset-ms (when best (* 1000 (:lag best))) :score (:score best) :margin margin
-     :samples (:samples best 0) :reason reason :locked? (nil? reason)}))
+     :samples (:samples best 0) :reason reason :locked? (nil? reason)
+     ;; nil: too few shared seconds, or a flat curve.
+     :scores (let [by-lag (into {} (map (juxt :lag identity) scored))]
+               (vec (for [lag lag-range-s :let [{:keys [norm score]} (by-lag lag)]]
+                      [(* 1000 lag) (when (and norm (> norm 1.0e-9)) score)])))}))
 
 (defn lock
   "Correlate per-second zone occupancy of FNN against ANN shifted by each
@@ -77,7 +88,8 @@
    :weak, :ambiguous); unlocked curves use the best candidate delay, if any.
    :score is r at exactly this delay, nil under `min-samples` shared seconds
    or for a flat curve. :suggested-ms is a delay the traffic locks to when a
-   manual one is more than 2 s off."
+   manual one is more than 2 s off. :scores is [[offset-ms r-or-nil] ...]
+   for every candidate offset."
   [fnn ann manual-ms auto]
   (let [offset (or manual-ms (:offset-ms auto))
         a (bins fnn 0) b (bins ann (or offset 0))
@@ -87,6 +99,7 @@
         r (when (>= (count shared) min-samples) (correlate (map a shared) (map b shared)))]
     {:state (cond manual-ms :manual (:locked? auto) :locked :else (:reason auto))
      :offset-ms offset
+     :scores (:scores auto)
      :fnn (mapv #(get a %) seconds) :ann (mapv #(get b %) seconds)
      :samples (count shared)
      :score (when (and r (> (:norm r) 1.0e-9)) (:score r))
