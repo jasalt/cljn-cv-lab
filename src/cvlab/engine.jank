@@ -91,11 +91,18 @@
    (po/max-items d) frames, 405 at 10 s, so about 1.1 GB per camera."
   10000)
 
+(def max-hold-ms
+  "Largest extra delay that lines this feed up with another. Buffered frames
+   are 4:2:0, about 1.4 MB at 720p: 30 s is about 1.2 GB."
+  30000)
+
 (defn buffer-ms
-  "The playout delay in ms for ctx: its :buffer-ms atom (live sources only),
-   clamped to 0..max-buffer-ms; 0 without one."
+  "The playout delay in ms for ctx (live sources only): its :buffer-ms atom,
+   clamped to 0..max-buffer-ms, plus its :hold-ms atom, clamped to
+   0..max-hold-ms. A missing atom counts as 0."
   [ctx]
-  (if-let [a (:buffer-ms ctx)] (max 0 (min max-buffer-ms (long @a))) 0))
+  (let [value (fn [k limit] (if-let [a (get ctx k)] (max 0 (min limit (long @a))) 0))]
+    (+ (value :buffer-ms max-buffer-ms) (value :hold-ms max-hold-ms))))
 
 (defn- swap-out!
   "Swap a [state out] function into atom a; returns out."
@@ -131,7 +138,9 @@
           due (swap-out! queue (fn [s] (po/take-due s now d)))
           state @queue]
       (swap! (:state ctx) assoc :buffered (count (:items state))
-             :buffer-bytes (reduce + 0 (map :bytes (:items state)))
+             ;; All of a stream's frames are one size; summing a long queue is slow.
+             :buffer-bytes (* (count (:items state)) (or (:bytes (peek (:items state))) 0))
+             :refill-ms (po/refill-ms state d)
              :buffer-level-ms (po/level-ms state) :play-rate (:rate state) :buffer-skips (:skips state))
       (if-let [v (peek due)]
         (do (doseq [x (pop due)] (cv/release! (:frame x)))
