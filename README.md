@@ -120,6 +120,15 @@ models directory. In any config, `:analysis #{:detect :track ...}` sets the
 steps on at start. Both files play on one clock and loop together
 (`:paced? true :loop-ms n` in a `:file` source); a slow detector drops frames.
 
+**ANN offset.** One signed number lines the feeds up: positive when ANN
+arrives later than FNN, negative when earlier, 0 for none. The slider and box
+on the Live page and the box on the Pairs page set the same value (up to 30 s
+either way). Fusion shifts ANN's timestamps by it, and *Align pictures* holds
+the earlier feed back in its playout buffer, live or recorded. A longer hold
+freezes that picture until the buffer has filled, and costs about 42 MB per
+second at 720p. The graph under the slider shows how well each offset fits the
+traffic. With *Estimate from traffic*, the pictures follow fusion's lock.
+
 To replay a recording through one camera's detector, masks and tracker, run
 `bb run replay.main traffic.edn fnn target/recordings/<timestamp>/fnn.ts out.edn 3`.
 It processes every third frame and stamps each one with media time, not CPU

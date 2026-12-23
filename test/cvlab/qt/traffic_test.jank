@@ -146,6 +146,30 @@
               (check "sync runs without a matrix"
                      (and (some? @app/fusion) (some? @(:sync @app/switcher))))
               (check "delay reaches fusion" (= 1500 (:offset-ms (:config @(:fusion-settings @app/switcher)))))
+              (check "live controls follow the pairs page"
+                     (= [1500 1500] (map #(qt/get (find-widget %) :value) ["live-offset" "offset-slider"])))
+              (check "fnn held back" (= [1500 0] (map #(deref (get app/holds %)) [:fnn :ann])))
+              (t/drag! (find-widget "offset-slider") -2500)
+              (check "a negative offset holds ann" (= [0 2500] (map #(deref (get app/holds %)) [:fnn :ann])))
+              (check "slider reaches box, pairs page and fusion"
+                     (= [-2500 -2500 -2500]
+                        [(qt/get (find-widget "live-offset") :value) (qt/get (get-in @app/pairs-page [:ids :offset]) :value)
+                         (:offset-ms (:config @(:fusion-settings @app/switcher)))]))
+              (t/click! (find-widget "offset-align"))
+              (check "align off: nothing held" (= [0 0] (map #(deref (get app/holds %)) [:fnn :ann])))
+              (t/click! (find-widget "offset-align"))
+              (t/click! (find-widget "live-offset-auto"))
+              (check "estimate: no manual offset, slider off"
+                     (and (nil? (:offset-ms (:config @(:fusion-settings @app/switcher))))
+                          (not (qt/get (find-widget "offset-slider") :enabled))))
+              (t/click! (find-widget "live-offset-auto"))
+              (t/click! (find-widget "offset-zero"))
+              (check "zero is neutral" (= [0 0 0] (cons (qt/get (find-widget "offset-slider") :value) (map #(deref (get app/holds %)) [:fnn :ann]))))
+              (check "a lock moves the pictures only when far off"
+                     (= [20000 20000 5000] [(app/next-offset nil 0 {:state :locked :offset-ms 20000})
+                                            (app/next-offset nil 20000 {:state :locked :offset-ms 21000})
+                                            (app/next-offset 5000 0 {:state :locked :offset-ms 20000})]))
+              (qt/set! (find-widget "live-offset") :value 1500)
               (t/click! (get-in @app/pairs-page [:ids :save])))
             (fn []
               (let [saved (sf/load! scene-path)]

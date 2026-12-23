@@ -4,7 +4,7 @@
             [cvlab.vision :as cv] [cvlab.scene :as scene] [cvlab.view-model :as vm]
             [cvlab.qt.tabs :as tabs] [cvlab.qt.label :as label] [cvlab.labels :as labels]
             [cvlab.qt.scene-tab :as scene-tab] [cvlab.qt.pairs-tab :as pairs-tab] [cvlab.landmarks :as landmarks] [cvlab.scene-file :as scene-file] [cvlab.shapes :as shapes]
-            [cvlab.sync-strip :as sync-strip]))
+            [cvlab.sync-strip :as sync-strip] [cvlab.playout :as po]))
 
 (def demo {:fnn {:source engine/default-source} :ann {:source engine/default-source}})
 
@@ -21,6 +21,26 @@
 ;; Playout delay for live feeds, ms (see cvlab.playout); both cameras.
 (def default-buffer-ms 4000)
 (defonce buffer-ms (atom default-buffer-ms))
+
+;; Extra playout delay per camera that puts both pictures at the same moment.
+;; Anything that knows ANN's offset (slider, traffic lock) goes through `align!`.
+(defonce holds {:fnn (atom 0) :ann (atom 0)})
+
+(defn align! [offset-ms]
+  (doseq [[camera ms] (po/holds (long (or offset-ms 0)))] (reset! (get holds camera) ms)))
+
+(def realign-ms
+  "A traffic lock moves the pictures only when it is off by more than this:
+   locks are whole seconds and flicker between neighbours."
+  1500)
+
+(defn next-offset
+  "The offset the pictures should use: the manual one, else the traffic lock
+   when it is far enough from the one in use, else no change."
+  [manual-ms in-use-ms sync]
+  (cond manual-ms manual-ms
+        (and (= :locked (:state sync)) (> (abs (- (:offset-ms sync) in-use-ms)) realign-ms)) (:offset-ms sync)
+        :else in-use-ms))
 
 (defn- draw [ctx camera config-atom w h]
   (let [config @config-atom
@@ -48,7 +68,7 @@
   (let [config @config-atom
         column (qt/GroupBox {:title (str/upper-case (name camera)) :layout :vbox} right)
         history (atom {})
-        ctx (engine/make {:timestamps? true :retry (:retry config {}) :buffer-ms buffer-ms
+        ctx (engine/make {:timestamps? true :retry (:retry config {}) :buffer-ms buffer-ms :hold-ms (get holds camera)
                           :make-process #(traffic/processor camera config-atom history % analysis)})
         title (name camera)
         view (canvas/make (fn [_ w h] (draw ctx camera config-atom w h))
@@ -180,6 +200,58 @@
                            {:object-name "sync-strip" :minimum-size {:width 320 :height 120}
                             :tool-tip "Objects in each camera's zone per second, ANN moved back by its delay. If the delay is right, the curves rise and fall together. Each curve is scaled to its own range; r is their correlation."}
                            global)
+        ;; ANN's offset: one signed number, 0 in the middle. The Pairs page
+        ;; owns the value; these controls go through its set-offset!.
+        limit pairs-tab/offset-limit-ms
+        manual (atom (:offset-ms config))   ; nil: estimate from traffic
+        in-use (atom (long (or (:offset-ms config) 0)))
+        offset-row (qt/Widget {:layout [:hbox {:margins 0}]} global)
+        _ (qt/Label {:text "ANN offset:"} offset-row)
+        offset-box (qt/SpinBox {:object-name "live-offset" :minimum (- limit) :maximum limit :single-step 100
+                                :suffix " ms" :value @in-use :stretch 1 :enabled (some? @manual)
+                                :tool-tip "Positive: ANN arrives later, so FNN is held back. Negative: ANN arrives earlier and is held back."}
+                               offset-row)
+        zero-button (qt/PushButton {:object-name "offset-zero" :text "0" :maximum-width 36 :tool-tip "Back to no offset"} offset-row)
+        best-button (qt/PushButton {:object-name "offset-best" :text "Use best fit" :enabled false} offset-row)
+        ;; Without tracking the value changes on release: every smaller delay
+        ;; passed on the way would throw buffered frames away.
+        offset-slider (qt/Slider {:object-name "offset-slider" :orientation :horizontal :minimum (- limit) :maximum limit
+                                  :single-step 100 :page-step 1000 :tracking false :value @in-use
+                                  :enabled (some? @manual)} global)
+        fit-graph (canvas/make (fn [_ w h] (sync-strip/offset-scene @sync @analysis @in-use limit w h))
+                               {:object-name "offset-fit" :minimum-size {:width 320 :height 90}
+                                :tool-tip "Correlation of the two feeds' zone traffic at each ANN offset. One clear peak: trust it. Several: ambiguous."}
+                               global)
+        align-row (qt/Widget {:layout [:hbox {:margins 0}]} global)
+        align-box (qt/CheckBox {:object-name "offset-align" :text "Align pictures" :checked true
+                                :tool-tip "Hold the earlier feed back by the offset. Off: only fusion uses it."} align-row)
+        auto-box (qt/CheckBox {:object-name "live-offset-auto" :text "Estimate from traffic" :checked (nil? @manual)} align-row)
+        align-status (qt/Label {:object-name "align-status" :word-wrap true} global)
+        apply-align! (fn [] (align! (if (qt/get align-box :checked) @in-use 0)))
+        show-offset! (fn []
+                       (qt/set-quiet! auto-box :checked (nil? @manual))
+                       (doseq [w [offset-box offset-slider]]
+                         (qt/set! w :enabled (some? @manual))
+                         (qt/set-quiet! w :value @in-use))
+                       (canvas/update! fit-graph))
+        ;; A new manual value (nil: estimate) or a new sync view.
+        update-offset! (fn []
+                         (reset! in-use (long (next-offset @manual @in-use @sync)))
+                         (apply-align!)
+                         (show-offset!))
+        best-fit (fn []
+                   (when-let [known (seq (filter second (:scores @sync)))]
+                     (first (reduce (fn [a b] (if (> (second b) (second a)) b a)) known))))
+        ;; Says why a held feed stands still.
+        show-align! (fn show-align! []
+                      (when (qt/alive? align-status)
+                        (qt/set! align-status :text
+                          (str/join "  "
+                            (for [camera [:fnn :ann] :let [hold @(get holds camera)] :when (pos? hold)]
+                              (let [left (or (:refill-ms @(:state (get @contexts camera))) 0)]
+                                (str (str/upper-case (name camera)) (format " held back {:.1f} s" (/ hold 1000.0))
+                                     (when (> left 200) (format ", moves in {:.0f} s" (/ (double left) 1000.0))))))))
+                        (qt/later! 500 show-align!)))
         label-status (qt/Label {:object-name "label-status" :word-wrap true} global)
         ;; Runs without a matrix too: timing needs no landmark pairs.
         start-fusion! (fn []
@@ -190,7 +262,9 @@
                                                          (qt/later! 0 #(when (and (qt/alive? status) (contains? @analysis :fusion))
                                                                          (qt/set! status :text text)
                                                                          (reset! sync (:sync result))
-                                                                         (canvas/update! strip))))}))))
+                                                                         (canvas/update! strip)
+                                                                         (qt/set! best-button :enabled (some? (best-fit)))
+                                                                         (if @manual (canvas/update! fit-graph) (update-offset!)))))}))))
         refresh-labels! (fn [] (when (qt/alive? label-status) (qt/set! label-status :text (label-text))))
         open-label! (fn [camera]
                       (when-let [path (:recording @(get atoms camera))]
@@ -208,6 +282,8 @@
     (qt/on-event! win :close (fn [_] (doseq [w (vals @labelers)] ((:close! w))) nil))
     (doseq [camera [:fnn :ann]] (swap! contexts assoc camera (pane! monitors panel camera (get atoms camera) open-label!)))
     (qt/Widget {:stretch 1} panel)
+    (apply-align!)
+    (show-align!)
     (start-fusion!)
     (qt/on! buffer-box :value-changed (fn [v] (reset! buffer-ms (long v))))
     (doseq [[k box] step-boxes]
@@ -219,9 +295,11 @@
                     (start-fusion!)
                     (do (some-> @fusion fusion/stop!) (reset! fusion nil)
                         (reset! sync nil)
+                        (qt/set! best-button :enabled false)
                         (qt/set! status :text "Fusion off"))))
                 ;; Its hint names the steps still missing.
-                (canvas/update! strip))))
+                (canvas/update! strip)
+                (canvas/update! fit-graph))))
     ;; The Scene page edits the same atoms the processors read every frame.
     (let [snapshot (fn [camera]
                      (when-let [f (some-> (get @contexts camera) :current deref :frame)]
@@ -246,6 +324,8 @@
                    ;; Fusion only uses pairs that fit; otherwise local counts only.
                    :on-change (fn [{:keys [pairs offset-ms] :as now}]
                                 (reset! pairs-now now)
+                                (reset! manual offset-ms)
+                                (update-offset!)
                                 (swap! fusion-settings
                                        (fn [s] {:config (if (some? offset-ms)
                                                           (assoc (:config s) :offset-ms offset-ms :pairs pairs)
@@ -259,6 +339,15 @@
           view-menu (tabs/view-menu! win pages [[:live "Live"] [:scene "Scene"] [:pairs "Pairs"]])]
       (reset! scene-page page)
       (reset! pairs-page ppage)
+      (let [set-manual! (fn [ms] ((:set-offset! ppage) ms))]
+        (qt/on! offset-box :value-changed (fn [v] (set-manual! (long v))))
+        (qt/on! offset-slider :value-changed (fn [v] (set-manual! (long v))))
+        ;; The number follows the drag; the value applies on release.
+        (qt/on! offset-slider :slider-moved (fn [v] (qt/set-quiet! offset-box :value v)))
+        (qt/on! zero-button :clicked (fn [] (set-manual! 0)))
+        (qt/on! best-button :clicked (fn [] (when-let [ms (best-fit)] (set-manual! ms))))
+        (qt/on! auto-box :toggled (fn [on?] (set-manual! (if on? nil @in-use))))
+        (qt/on! align-box :toggled (fn [_] (apply-align!))))
       (reset! switcher (assoc pages :win win :atoms atoms :fusion-settings fusion-settings :sync sync :view-actions (:actions view-menu)))
       ;; Take the picture when the page is first shown, by when the feeds have frames.
       ;; Keyed, so tabs/install!'s own handler (button sync) stays.
