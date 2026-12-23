@@ -1,29 +1,74 @@
 (ns cvlab.web.traffic-test
   (:include "cstdlib")
   (:require [clojure.string :as str] [cljn-datastar.http :as http]
-            [cvlab.live :as live] [cvlab.web.traffic :as web]))
+            [cvlab.engine :as engine] [cvlab.live :as live] [cvlab.vision :as cv]
+            [cvlab.web.svg :as svg] [cvlab.web.traffic :as web]))
 
 (defn check [label ok] (when-not ok (throw (ex-info (str "web: " label) {}))))
 (defn rejects? [args] (try (web/parse-args args) false (catch cpp/jank.runtime.object_ref _ true)))
+(defn held [] (mapv #(deref (get live/holds %)) live/cameras))
 
 (def port 18093)
+(def url (str "http://127.0.0.1:" port))
+(defn sh [command] (zero? (cpp/system command)))
+(defn fetch
+  "Save the body to file; streams are cut off after `seconds`."
+  [url seconds file]
+  (sh (str "curl -s -m " seconds " -o " file " " url))
+  file)
 
-(defn -main [& _]
+(defn options []
   (check "loopback by default" (= {:host "127.0.0.1" :port 8080} (web/parse-args [])))
   (check "config and overrides in any order"
          (= {:host "0.0.0.0" :port 9000 :config "a.edn"} (web/parse-args ["--port" "9000" "a.edn" "--host" "0.0.0.0"])))
   (doseq [bad [["--port"] ["--port" "x"] ["--host"] ["--what"] ["a.edn" "b.edn"]]]
     (check (str "rejects " (pr-str bad)) (rejects? bad)))
-  (check "loopback" (= [true true false false] (map web/loopback? ["127.0.0.1" "::1" "0.0.0.0" "192.168.1.2"])))
-  (let [handler (web/handler (assoc-in live/demo [:ann :source] {:kind :youtube :url "https://x/?a=1&b=<2>"}))
-        get* (fn [uri method] (handler {:uri uri :request-method method}))
-        {:keys [status body]} (get* "/" :get)]
-    (check "page lists both feeds" (and (= 200 status) (str/includes? body "id=\"fnn\"") (str/includes? body "id=\"ann\"")))
-    (check "config text is escaped" (str/includes? body "youtube https://x/?a=1&amp;b=&lt;2&gt;"))
-    (check "other paths and methods" (= [404 405] [(:status (get* "/x" :get)) (:status (get* "/" :post))]))
-    (let [stop (http/run-server handler {:port port})
-          fetch (str "curl -sf -m 5 http://127.0.0.1:" port "/ | grep -q 'Shibuya traffic'")]
-      (try (check "serves over HTTP" (zero? (cpp/system fetch)))
-           (finally (stop)))
-      (check "stopped" (not (zero? (cpp/system fetch))))))
+  (check "loopback" (= [true true false false] (map web/loopback? ["127.0.0.1" "::1" "0.0.0.0" "192.168.1.2"]))))
+
+(defn overlays []
+  (check "lines and escaped text in frame pixels, no picture"
+         (= (str "<svg id=\"o\" viewBox=\"0 0 640 480\">"
+                 "<polyline fill=\"none\" stroke=\"#fff\" stroke-width=\"2\" points=\"0.0,1.5 3.0,4.0\"></polyline>"
+                 "<text fill=\"#000\" font-size=\"14\" x=\"8.0\" y=\"20.0\">a&lt;b</text></svg>")
+            (svg/overlay "o" [[:background "#000"] [:image nil] [:polyline "#fff" 2 [[0 1.5] [3 4]]]
+                              [:text "#000" 14 [8 20] "a<b"]] 640 480))))
+
+(defn serving [app]
+  (let [handler (web/handler app)
+        status (fn [method uri & [body]] (:status (handler {:uri uri :request-method method :body body})))]
+    (check "unknown paths and methods" (= [404 404 404] [(status :get "/x") (status :post "/") (status :get "/video/x")]))
+    (check "bad offsets" (= [400 400 400] (map #(status :post "/offset" %) ["" "{\"offset\":\"1\"}" "nope"])))
+    (let [stop (http/run-server handler {:port port})]
+      (try
+        (check "page has both feeds"
+               (let [html (slurp (fetch (str url "/") 5 "target/web-page.html"))]
+                 (every? #(str/includes? html %) ["src=\"/video/fnn\"" "id=\"ann-overlay\"" "data-bind:offset"])))
+        (fetch (str url "/video/fnn") 2 "target/web-video.bin")
+        (check "the video has JPEG frames" (sh "[ \"$(LC_ALL=C grep -ac 'Content-Type: image/jpeg' target/web-video.bin)\" -gt 5 ]"))
+        (check "nobody watching any more" (loop [left 100]
+                                            (cond (zero? (http/viewers (get-in app [:feeds :fnn :feed]))) true
+                                                  (zero? left) false
+                                                  :else (do (cv/sleep-ms 20) (recur (dec left))))))
+        ;; Change the offset while a tab is listening. One shell command:
+        ;; macOS may run system() calls one at a time.
+        (let [file "target/web-events.txt"]
+          (check "offset posted"
+                 (sh (str "curl -s -m 2 -o " file " " url "/events & sleep 0.7; "
+                          "curl -sf -m 5 -X POST -d '{\"offset\":-2500}' " url "/offset; posted=$?; wait; exit $posted")))
+          (let [text (slurp file)]
+            (check "ann held" (= [0 2500] (held)))
+            (check "fusion follows" (= -2500 (get-in @(:fusion-settings app) [:config :offset-ms])))
+            (doseq [part ["{\"offset\":0}" "{\"offset\":-2500}" "ANN held back 2.5 s"
+                          "id=\"fnn-overlay\" viewBox=\"0 0 640 480\"" "shown "]]
+              (check (str "the tab gets " part) (str/includes? text part)))))
+        (web/set-offset! app 99999)
+        (check "offset is limited" (= [engine/max-hold-ms 0] (held)))
+        (finally (stop))))
+    (check "stopped" (not (sh (str "curl -sf -m 5 " url "/"))))))
+
+(defn -main [& _]
+  (options) (overlays)
+  (let [app (web/start! live/demo)]
+    (try (serving app) (finally (web/shutdown! app))))
+  (check "sources closed" (zero? (cv/open-count)))
   (println "web traffic app options, page and server passed"))

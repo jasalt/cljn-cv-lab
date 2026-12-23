@@ -624,6 +624,16 @@ namespace cvlab
 
   bool mat_save(cv::Mat const &m, std::string const &path) { return cv::imwrite(path, m); }
 
+  std::string mat_jpeg(cv::Mat const &m, int quality)
+  {
+    std::vector<unsigned char> out;
+    if(m.empty() || !cv::imencode(".jpg", m, out, { cv::IMWRITE_JPEG_QUALITY, quality }))
+    {
+      throw std::runtime_error{ "cvlab: can't encode a JPEG" };
+    }
+    return { out.begin(), out.end() };
+  }
+
   cv::Mat mat_load(std::string const &path)
   {
     auto m{ cv::imread(path, cv::IMREAD_COLOR) };

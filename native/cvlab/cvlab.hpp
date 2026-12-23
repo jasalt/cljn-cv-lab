@@ -56,6 +56,7 @@ namespace cvlab
   int mat_height(cv::Mat const &m);
   int mat_channels(cv::Mat const &m);
   bool mat_save(cv::Mat const &m, std::string const &path); // format from the extension
+  std::string mat_jpeg(cv::Mat const &m, int quality); // JPEG file bytes; quality 1-100
   cv::Mat mat_load(std::string const &path); // BGR; throws when unreadable
   std::string mat_pixel(cv::Mat const &m, int x, int y);    // "#rrggbb"
 

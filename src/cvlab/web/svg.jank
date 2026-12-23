@@ -1,0 +1,20 @@
+(ns cvlab.web.svg
+  "Canvas draw commands (cvlab.scene) as SVG, laid over a video in frame pixels."
+  (:require [clojure.string :as str] [cljn-datastar.html :as h]))
+
+(defn- points [pts]
+  (str/join " " (map (fn [[x y]] (str (format "{:.1f}" (double x)) "," (format "{:.1f}" (double y)))) pts)))
+
+(defn- element [[op & args]]
+  (case op
+    :polyline (let [[color width pts] args]
+                [:polyline {:fill "none" :stroke color :stroke-width width :points (points pts)}])
+    :text (let [[color size [x y] text] args]
+            [:text {:fill color :font-size size :x (format "{:.1f}" (double x)) :y (format "{:.1f}" (double y))} text])
+    ;; The picture is the video underneath.
+    nil))
+
+(defn overlay
+  "An <svg> with the lines and texts of cmds, drawn for a w x h canvas."
+  [id cmds w h]
+  (h/html [:svg {:id id :viewBox (str "0 0 " w " " h)} (doall (keep element cmds))]))
