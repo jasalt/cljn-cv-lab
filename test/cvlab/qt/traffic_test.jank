@@ -1,7 +1,7 @@
 (ns cvlab.qt.traffic-test
   (:require [cljn-qt.core :as qt] [cljn-qt.test :as t] [cvlab.qt.tabs :as tabs]
             [cvlab.scene :as scene] [cvlab.scene-file :as sf]
-            [cvlab.qt.traffic :as app] [cvlab.labels :as labels] [cvlab.vision :as cv]))
+            [cvlab.qt.traffic :as app] [cvlab.labels :as labels] [cvlab.live :as live] [cvlab.vision :as cv]))
 
 (defonce failures (atom []))
 (defn- check [label ok] (when-not ok (swap! failures conj label)) ok)
@@ -24,7 +24,7 @@
         recording (str "target/traffic-test-recording.avi")
         labels-file (labels/path-for recording)
         ;; Identity calibration and a fixed offset turn fusion on for the demo.
-        config (-> app/demo
+        config (-> live/demo
                    (assoc :offset-ms 0 :pairs [[0 0 0 0] [0 100 0 100] [100 0 100 0] [100 100 100 100]])
                    (assoc-in [:fnn :recording] recording))
         scene-path (str "target/traffic-test.scene.edn")
@@ -36,7 +36,7 @@
     (try
       (qt/run!
         (fn []
-          (app/ui config contexts {:scene-path scene-path :analysis (set (map first app/analysis-steps))})
+          (app/ui config contexts {:scene-path scene-path :analysis (set (map first live/analysis-steps))})
           ;; GUI liveness: a 20 ms timer keeps firing while both feeds and fusion run.
           (letfn [(probe [] (swap! ticks inc) (qt/later! 20 probe))] (probe))
           (steps 700
@@ -49,11 +49,11 @@
               (check "sync strip has fusion's view, delay as configured"
                      (= [:manual 0] ((juxt :state :offset-ms) @(:sync @app/switcher))))
               (check "diagnostic boxes ticked" (qt/get (find-widget "analysis-detect") :checked))
-              (check "buffer starts at 4000" (and (= 4000 @app/buffer-ms) (= 4000 (qt/get (find-widget "buffer-ms") :value))))
+              (check "buffer starts at 4000" (and (= 4000 @live/buffer-ms) (= 4000 (qt/get (find-widget "buffer-ms") :value))))
               (qt/set! (find-widget "buffer-ms") :value 99999)
               (check "buffer box stops at 10000" (= 10000 (qt/get (find-widget "buffer-ms") :value)))
               (qt/set! (find-widget "buffer-ms") :value 2500)
-              (check "buffer box sets the playout delay" (= 2500 @app/buffer-ms))
+              (check "buffer box sets the playout delay" (= 2500 @live/buffer-ms))
               (qt/set! (find-widget "buffer-ms") :value 0)
               ;; Monitors one above the other on the left, controls on the right.
               (let [geo (fn [id] (let [p (qt/get id :pos) z (qt/get id :size)] {:x (:x p) :y (:y p) :w (:width z) :h (:height z)}))
@@ -148,15 +148,15 @@
               (check "delay reaches fusion" (= 1500 (:offset-ms (:config @(:fusion-settings @app/switcher)))))
               (check "live controls follow the pairs page"
                      (= [1500 1500] (map #(qt/get (find-widget %) :value) ["live-offset" "offset-slider"])))
-              (check "fnn held back" (= [1500 0] (map #(deref (get app/holds %)) [:fnn :ann])))
+              (check "fnn held back" (= [1500 0] (map #(deref (get live/holds %)) [:fnn :ann])))
               (t/drag! (find-widget "offset-slider") -2500)
-              (check "a negative offset holds ann" (= [0 2500] (map #(deref (get app/holds %)) [:fnn :ann])))
+              (check "a negative offset holds ann" (= [0 2500] (map #(deref (get live/holds %)) [:fnn :ann])))
               (check "slider reaches box, pairs page and fusion"
                      (= [-2500 -2500 -2500]
                         [(qt/get (find-widget "live-offset") :value) (qt/get (get-in @app/pairs-page [:ids :offset]) :value)
                          (:offset-ms (:config @(:fusion-settings @app/switcher)))]))
               (t/click! (find-widget "offset-align"))
-              (check "align off: nothing held" (= [0 0] (map #(deref (get app/holds %)) [:fnn :ann])))
+              (check "align off: nothing held" (= [0 0] (map #(deref (get live/holds %)) [:fnn :ann])))
               (t/click! (find-widget "offset-align"))
               (t/click! (find-widget "live-offset-auto"))
               (check "estimate: no manual offset, slider off"
@@ -164,11 +164,11 @@
                           (not (qt/get (find-widget "offset-slider") :enabled))))
               (t/click! (find-widget "live-offset-auto"))
               (t/click! (find-widget "offset-zero"))
-              (check "zero is neutral" (= [0 0 0] (cons (qt/get (find-widget "offset-slider") :value) (map #(deref (get app/holds %)) [:fnn :ann]))))
+              (check "zero is neutral" (= [0 0 0] (cons (qt/get (find-widget "offset-slider") :value) (map #(deref (get live/holds %)) [:fnn :ann]))))
               (check "a lock moves the pictures only when far off"
-                     (= [20000 20000 5000] [(app/next-offset nil 0 {:state :locked :offset-ms 20000})
-                                            (app/next-offset nil 20000 {:state :locked :offset-ms 21000})
-                                            (app/next-offset 5000 0 {:state :locked :offset-ms 20000})]))
+                     (= [20000 20000 5000] [(live/next-offset nil 0 {:state :locked :offset-ms 20000})
+                                            (live/next-offset nil 20000 {:state :locked :offset-ms 21000})
+                                            (live/next-offset 5000 0 {:state :locked :offset-ms 20000})]))
               (qt/set! (find-widget "live-offset") :value 1500)
               (t/click! (get-in @app/pairs-page [:ids :save])))
             (fn []
@@ -194,7 +194,7 @@
             (fn []
               ;; Sampled once a second, so checked late.
               (check "source rate is measured" (some? (:src-fps @(:state (:fnn @contexts)))))
-              (check "detect and track off" (not (contains? @app/analysis :detect)))
+              (check "detect and track off" (not (contains? @live/analysis :detect)))
               (check "no detect timing once off"
                      (let [t (:timings @(:current (:fnn @contexts)))] (not (or (contains? t :detect) (contains? t :track)))))
               (check "fusion stopped" (nil? @app/fusion))

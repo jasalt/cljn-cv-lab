@@ -16,6 +16,7 @@ kept for history.
                    ├─ src/cvlab/pipeline.jank       # pipeline atom, defmulti steps, run-pipeline
                    ├─ src/cvlab/engine.jank         # frame worker, latest frame, snapshots
                    ├─ src/cvlab/{scene,layout,cli,view_model}.jank  # scene data, sizes, options, UI data
+                   ├─ src/cvlab/live.jank           # traffic app: settings, offset, drawing, readouts
                    │  shells: one per toolkit, same design
                    ├─ src/cvlab/qt/                 # retained: main, panel, canvas, image
                    ├─ src/cvlab/imgui/              # immediate: main, panel, canvas, texture

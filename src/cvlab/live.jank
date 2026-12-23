@@ -1,0 +1,128 @@
+(ns cvlab.live
+  "The traffic app's Live page without a toolkit: its settings, the offset
+   between the feeds, what is drawn over a frame and the readouts. Each shell
+   adds only widgets."
+  (:require [clojure.string :as str] [cvlab.engine :as engine] [cvlab.playout :as po]
+            [cvlab.scene :as scene] [cvlab.view-model :as vm]))
+
+(def cameras [:fnn :ann])
+
+(def demo {:fnn {:source engine/default-source} :ann {:source engine/default-source}})
+
+;; Analysis steps the user can switch on one at a time to see what each costs
+;; (Diagnostics row). All off at start: the app then only decodes and
+;; shows the feeds. Processor steps are `traffic/steps`; :overlay draws
+;; boxes, trails and shapes; :fusion runs the ANN/FNN matcher.
+(def analysis-steps
+  [[:detect "Detect"] [:track "Track + count"] [:view-check "View check"]
+   [:history "History"] [:record "Record"] [:overlay "Overlay"] [:fusion "Fusion"]])
+
+(defonce analysis (atom #{}))
+
+;; Playout delay for live feeds, ms (see cvlab.playout); both cameras.
+(def default-buffer-ms 4000)
+(defonce buffer-ms (atom default-buffer-ms))
+
+;; Extra playout delay per camera that puts both pictures at the same moment.
+;; Anything that knows ANN's offset (slider, traffic lock) goes through `align!`.
+(defonce holds {:fnn (atom 0) :ann (atom 0)})
+
+(defn align! [offset-ms]
+  (doseq [[camera ms] (po/holds (long (or offset-ms 0)))] (reset! (get holds camera) ms)))
+
+(def realign-ms
+  "A traffic lock moves the pictures only when it is off by more than this:
+   locks are whole seconds and flicker between neighbours."
+  1500)
+
+(defn next-offset
+  "The offset the pictures should use: the manual one, else the traffic lock
+   when it is far enough from the one in use, else no change."
+  [manual-ms in-use-ms sync]
+  (cond manual-ms manual-ms
+        (and (= :locked (:state sync)) (> (abs (- (:offset-ms sync) in-use-ms)) realign-ms)) (:offset-ms sync)
+        :else in-use-ms))
+
+(defn clear-feed!
+  "Stop a feed and forget its picture and history."
+  [ctx history]
+  (engine/cancel! ctx)
+  (engine/drop-current! ctx)
+  (reset! history {}))
+
+(defn restart!
+  "Start source once the old worker has ended, which may take a moment, then
+   call done. Gives up when (wanted?) turns false. (later! ms f) runs f after
+   ms, on the shell's UI thread if it has one."
+  [ctx source {:keys [wanted? later! done] :as opts}]
+  (when (wanted?)
+    (if (pos? (:active @(:state ctx)))
+      (do (engine/cancel! ctx) (later! 100 #(restart! ctx source opts)))
+      (do (engine/start! ctx source) (done)))))
+
+(defn offset
+  "ANN's offset as atoms: :manual ms (nil: estimate from traffic), :in-use ms,
+   :sync, fusion's latest sync view, and :align?, whether it holds the
+   pictures back or only fusion uses it."
+  [manual-ms]
+  {:manual (atom manual-ms) :in-use (atom (long (or manual-ms 0))) :sync (atom nil) :align? (atom true)})
+
+(defn apply-offset!
+  "After any of the offset's atoms changed: settle :in-use and hold the feeds."
+  [{:keys [manual in-use sync align?]}]
+  (reset! in-use (long (next-offset @manual @in-use @sync)))
+  (align! (if @align? @in-use 0)))
+
+(defn best-fit
+  "The offset where the feeds' traffic correlates best, or nil."
+  [sync]
+  (when-let [known (seq (filter second (:scores sync)))]
+    (first (reduce (fn [a b] (if (> (second b) (second a)) b a)) known))))
+
+(defn align-text
+  "Says why a held feed stands still. Both maps are camera -> ms: how long it
+   is held back, and how long until its buffer has filled."
+  [holds refills]
+  (str/join "  "
+    (for [camera cameras :let [hold (get holds camera 0) left (or (get refills camera) 0)] :when (pos? hold)]
+      (str (str/upper-case (name camera)) (format " held back {:.1f} s" (/ hold 1000.0))
+           (when (> left 200) (format ", moves in {:.0f} s" (/ (double left) 1000.0)))))))
+
+(defn feed-text
+  "A feed's readout, from its engine state and the result on screen."
+  [s result]
+  (or (:error s)
+      (str (format "shown {:.1f} fps · source {:.1f} fps, max gap {:.0f} ms · buffered {} ({:.1f} s, {:.0f} MB, rate {:.2f}, skips {}) · process {:.0f} ms"
+                   (double (:fps s)) (double (or (:src-fps s) 0)) (double (or (:src-gap-ms s) 0))
+                   (or (:buffered s) 0) (/ (double (or (:buffer-level-ms s) 0)) 1000.0)
+                   (/ (double (or (:buffer-bytes s) 0)) 1e6)
+                   (double (or (:play-rate s) 1.0)) (or (:buffer-skips s) 0)
+                   (double (:proc-ms s)))
+           (when-let [t (seq (:timings result))]
+             (str " (" (str/join ", " (for [[k ms] (sort-by key t)] (format "{} {:.0f}" (name k) (double ms)))) ")"))
+           "  Now " (pr-str (:now (:stats result)))
+           "  Crossings " (pr-str (:totals (:stats result)))
+           (let [{:keys [view suspended?]} (:stats result)]
+             (cond suspended? (str "  Counting paused: view " (name (:reason view))
+                                   (when-let [d (:drift-px view)] (format " {:.0f} px" (double d))))
+                   (not (:calibrated? (:observation result))) "  Uncalibrated")))))
+
+(defn feed-scene
+  "Draw commands for a feed on a w x h canvas: the frame, its boxes, the
+   camera's gate, zone and masks, trails, and the camera's name."
+  [camera config state current overlay? w h]
+  (let [obs (:observation current)
+        {:keys [width height]} (:size obs)
+        cmds (vm/frame-scene state (if overlay? current (some-> current (assoc :shapes []))) w h)
+        ;; Which feed this is: the controls are elsewhere.
+        name-tag [:text "#ffffff" 14 [8 20] (str/upper-case (name camera))]]
+    (if (or (not obs) (not overlay?)) (conj cmds name-tag)
+      (let [{:keys [scale x y]} (scene/fit width height w h)
+            line (fn [color points]
+                   [:polyline color 2 (mapv (fn [[u v]] [(+ x (* scale width u)) (+ y (* scale height v))]) points)])]
+        (conj (into cmds (concat (when (:gate config) [(line "#ffcc00" (:gate config))])
+                                 (for [poly (cons (:zone config) (:masks config)) :when (seq poly)]
+                                   (line "#b388ff" (conj poly (first poly))))
+                                 (for [o (:objects obs) :when (> (count (:trail o)) 1)]
+                                   (line "#00e5ff" (:trail o)))))
+              name-tag)))))
