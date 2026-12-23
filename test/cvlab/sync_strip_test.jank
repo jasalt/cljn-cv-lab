@@ -17,7 +17,7 @@
     (check "enough data but a flat curve says so"
            (= [strip/warn "ANN +20.0 s manual · can't check: a zone has steady or no traffic"]
               (head {:state :manual :score nil :samples 70})))
-    (check "disagreement warns" (= [strip/warn "ANN +20.0 s manual · r 0.84 · traffic says 25.0 s"]
+    (check "disagreement warns" (= [strip/warn "ANN +20.0 s manual · r 0.84 · traffic says +25.0 s"]
                                    (head {:state :manual :suggested-ms 25000})))
     (check "weak and ambiguous warn" (= [strip/warn strip/warn] (map #(first (head {:state %})) [:weak :ambiguous])))
     (check "sparse and flat are idle" (= [strip/idle strip/idle] (map #(first (head {:state %})) [:sparse :flat])))
@@ -29,4 +29,12 @@
     (check "flat curve draws" (= 2 (count (lines (assoc view :fnn [3 3 3] :ann [1 2 3])))))
     (check "nothing drawn when a step is off"
            (empty? (filter #(= :polyline (first %)) (strip/scene view #{:detect} 200 100))))
+    (check "negative offset" (= [strip/good "ANN -3.0 s locked · r 0.84"] (head {:offset-ms -3000})))
+    ;; The fit graph: 0 is in the middle, the offset in use is the white line.
+    (let [v (assoc view :scores [[-2000 0.1] [-1000 nil] [0 0.2] [1000 0.9] [2000 0.3]])
+          at (fn [ms] (let [cmds (scene/validate (strip/offset-scene v on ms 2000 216 100))]
+                        (ffirst (peek (first (filter #(and (= :polyline (first %)) (= strip/plain (second %))) cmds))))))]
+      (check "0 in the middle, signs either side" (= [8.0 108.0 208.0] (map at [-2000 0 2000])))
+      (check "best fit named" (some #(= "Best fit +1.0 s · r 0.90" (peek %)) (strip/offset-scene v on 0 2000 216 100)))
+      (check "graph without data" (seq (scene/validate (strip/offset-scene nil on 0 2000 216 100)))))
     (println "sync strip words and curves passed")))

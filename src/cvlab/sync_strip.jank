@@ -16,18 +16,19 @@
   [[:detect "Detect"] [:history "History"] [:fusion "Fusion"]])
 
 (defn- seconds-text [ms] (format "{:.1f} s" (/ (double ms) 1000.0)))
+(defn signed-text [ms] (str (when (pos? ms) "+") (seconds-text ms)))
 
 (defn headline
   "[color text] for view, given the set of analysis steps switched on."
   [view steps]
   (let [missing (for [[k label] needed-steps :when (not (contains? steps k))] label)
         {:keys [state offset-ms score samples suggested-ms]} view
-        delay-text (when offset-ms (str "ANN +" (seconds-text offset-ms)))
+        delay-text (when offset-ms (str "ANN " (signed-text offset-ms)))
         r (if score (format " · r {:.2f}" (double score)) "")]
     (cond
       (seq missing) [idle (str "Switch on " (apply str (interpose ", " missing)))]
       (or (nil? view) (empty? (:fnn view))) [idle "Waiting for both feeds"]
-      suggested-ms [warn (str delay-text " manual" r " · traffic says " (seconds-text suggested-ms))]
+      suggested-ms [warn (str delay-text " manual" r " · traffic says " (signed-text suggested-ms))]
       ;; The same bar fusion/lock sets for a lock.
       (and (= :manual state) score (<= score 0.7)) [warn (str delay-text " manual" r " · not confirmed by traffic")]
       (and (= :manual state) (nil? score) (>= (or samples 0) fusion/min-samples))
@@ -51,6 +52,39 @@
         (for [part (partition-by nil? (map-indexed (fn [i v] (when (some? v) (point i v))) values))
               :when (and (some? (first part)) (> (count part) 1))]
           [:polyline color 2 (vec part)])))))
+
+(defn offset-scene
+  "How well each ANN offset fits the traffic: r over -limit-ms..limit-ms, 0 in
+   the middle, so it reads as a scale under the offset slider. White marks
+   the offset in use, green the best fit (yellow when it is no clear peak)."
+  [view steps offset-ms limit-ms w h]
+  (let [x0 8 plot-w (max 1 (- w 16)) top 22 base (- h 18)
+        x-of (fn [ms] (+ x0 (* plot-w (/ (+ ms limit-ms) (* 2.0 limit-ms)))))
+        y-of (fn [r] (- base (* (- base top) (max 0.0 (double r)))))
+        line (fn [color width ms] [:polyline color width [[(x-of ms) top] [(x-of ms) base]]])
+        ready? (every? #(contains? steps (first %)) needed-steps)
+        scores (when ready? (:scores view))
+        known (filter second scores)
+        best (when (seq known) (reduce (fn [a b] (if (> (second b) (second a)) b a)) known))
+        clear? (or (= :locked (:state view)) (some? (:suggested-ms view))
+                   (and best offset-ms (<= (abs (- (first best) offset-ms)) 2000) (> (second best) 0.7)))
+        color (if clear? good warn)]
+    (vec (concat
+           [[:background "#202020"]
+            [:text (if best color idle) 12 [x0 15]
+             (if best
+               (str "Best fit " (signed-text (first best)) (format " · r {:.2f}" (double (second best))))
+               "Fit per offset: no data yet")]
+            [:polyline "#606060" 1 [[x0 base] [(+ x0 plot-w) base]]]
+            (line "#606060" 1 0)
+            [:text idle 11 [x0 (- h 4)] (signed-text (- limit-ms))]
+            [:text idle 11 [(- (x-of 0) 3) (- h 4)] "0"]
+            [:text idle 11 [(- (+ x0 plot-w) 42) (- h 4)] (signed-text limit-ms)]]
+           (for [part (partition-by #(nil? (second %)) scores)
+                 :when (and (some? (second (first part))) (> (count part) 1))]
+             [:polyline ann-color 2 (mapv (fn [[ms r]] [(x-of ms) (y-of r)]) part)])
+           (when best [(line color 1 (first best))])
+           (when offset-ms [(line plain 2 (max (- limit-ms) (min limit-ms offset-ms)))])))))
 
 (defn scene [view steps w h]
   (let [[color text] (headline view steps)
