@@ -43,23 +43,26 @@
      [:text (:placeholder-text layout/colors) 16 [16 32]
       (if-let [e (:error state)] (str (:no-source layout/text) e) (:no-frame layout/text))]]))
 
-(defn- camera-items []
-  (let [names (try (cv/camera-names) (catch :default _ nil))]
-    (if (seq names)
-      (map-indexed (fn [i name] {:text (str "Camera " i " (" name ")")
-                                 :value {:kind :camera :index i}}) names)
-      ;; Enumeration unavailable: keep the always-tried default.
-      [{:text "Camera 0" :value {:kind :camera :index 0}}])))
+(defn- camera-items [names]
+  (if (seq names)
+    (map-indexed (fn [i name] {:text (str "Camera " i " (" name ")")
+                               :value {:kind :camera :index i}}) names)
+    ;; Enumeration unavailable: keep the always-tried default.
+    [{:text "Camera 0" :value {:kind :camera :index 0}}]))
 
 (def youtube-item
   "The YouTube combo entry. Picking it shows the URL bar; Open starts it."
   {:text "Youtube video / livestream" :value {:kind :youtube}})
 
-(defn source-items [extra]
-  (-> (into [{:text "Test pattern" :value cli/default-source}] (camera-items))
-      (into (map (fn [spec] {:text (str "File: " (:path spec)) :value spec}))
-            extra)
-      (conj youtube-item)))
+(defn source-items
+  "Source combo entries: test pattern, cameras, the extra file specs, YouTube.
+   Camera names default to the ones this machine has."
+  ([extra] (source-items extra (try (cv/camera-names) (catch :default _ nil))))
+  ([extra camera-names]
+   (-> (into [{:text "Test pattern" :value cli/default-source}] (camera-items camera-names))
+       (into (map (fn [spec] {:text (str "File: " (:path spec)) :value spec}))
+             extra)
+       (conj youtube-item))))
 
 (defn combo-value
   "What the source combo shows for spec: a URL spec maps to the YouTube entry."
