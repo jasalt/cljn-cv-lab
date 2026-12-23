@@ -1,0 +1,8 @@
+(ns repro)
+(defn- churn [n] (loop [i 0 acc []] (if (< i n) (recur (inc i) (if (= 0 (mod i 500)) [] (conj acc {:i i :s (str "x" i)}))) (count acc))))
+(defn -main [& _]
+  (dotimes [r 10]
+    (let [fs (doall (map (fn [_] (future (churn 20000))) (range 8)))]
+      (churn 20000)
+      (doseq [f fs] (deref f))))
+  (println "gc futures ok"))

@@ -15,9 +15,11 @@ Found while writing `test/cvlab/scrub_test.jank` (2026-12-21).
 Both timed derefs gave `nil`: not the timeout value, and not the delivered
 value when it arrives within the timeout. The plain `@p` works.
 
-Seen with the jank build in this repo's flake (`git+file:../clojurenative`,
-branch `llm-macos-fixes`), AOT-compiled test binary on macOS arm64. Not
-checked: JIT mode, other jank revisions, `future` deref with a timeout.
+Still the case on upstream `1341afc` (2026-12-23), in JIT mode, and for `future`
+deref with a timeout too.
+
+First seen with the jank build in this repo's flake (`git+file:../clojurenative`,
+branch `llm-macos-fixes`), AOT-compiled test binary on macOS arm64.
 
 Workaround here: poll an atom with `cv/sleep-ms` (see `wait-for` in
 `test/cvlab/scrub_test.jank`).
