@@ -18,10 +18,11 @@
   file)
 
 (defn options []
-  (check "loopback by default" (= {:host "127.0.0.1" :port 8080} (web/parse-args [])))
+  (check "loopback by default" (= {:host "127.0.0.1" :port 8080 :video-port 8081} (web/parse-args [])))
   (check "config and overrides in any order"
-         (= {:host "0.0.0.0" :port 9000 :config "a.edn"} (web/parse-args ["--port" "9000" "a.edn" "--host" "0.0.0.0"])))
-  (doseq [bad [["--port"] ["--port" "x"] ["--host"] ["--what"] ["a.edn" "b.edn"]]]
+         (= {:host "0.0.0.0" :port 9000 :video-port 9500 :config "a.edn"}
+            (web/parse-args ["--port" "9000" "a.edn" "--video-port" "9500" "--host" "0.0.0.0"])))
+  (doseq [bad [["--port"] ["--port" "x"] ["--port" "65535"] ["--port" "0"] ["--port" "9" "--video-port" "9"] ["--host"] ["--what"] ["a.edn" "b.edn"]]]
     (check (str "rejects " (pr-str bad)) (rejects? bad)))
   (check "loopback" (= [true true false false] (map web/loopback? ["127.0.0.1" "::1" "0.0.0.0" "192.168.1.2"]))))
 
@@ -31,44 +32,85 @@
                  "<polyline fill=\"none\" stroke=\"#fff\" stroke-width=\"2\" points=\"0.0,1.5 3.0,4.0\"></polyline>"
                  "<text fill=\"#000\" font-size=\"14\" x=\"8.0\" y=\"20.0\">a&lt;b</text></svg>")
             (svg/overlay "o" [[:background "#000"] [:image nil] [:polyline "#fff" 2 [[0 1.5] [3 4]]]
-                              [:text "#000" 14 [8 20] "a<b"]] 640 480))))
+                              [:text "#000" 14 [8 20] "a<b"]] 640 480)))
+  (check "without a picture the background hides the last video frame"
+         (= "<svg id=\"o\" viewBox=\"0 0 4 3\"><rect width=\"100%\" height=\"100%\" fill=\"#000\"></rect></svg>"
+            (svg/overlay "o" [[:background "#000"]] 4 3))))
+
+(defn wait-for [label ok?]
+  (check label (loop [left 250] (cond (ok?) true (zero? left) false :else (do (cv/sleep-ms 20) (recur (dec left)))))))
+
+(def post "curl -sf -m 5 -X POST -H 'Datastar-Request: true' ")
+
+(defn controls [app]
+  (let [handler (web/handler app (inc port))
+        send (fn [uri & [{:keys [on body]}]]
+               (:status (handler {:uri uri :request-method :post :body body
+                                  :headers {"datastar-request" "true"} :query-params (if on {"on" on} {})})))
+        fnn (get-in app [:feeds :fnn])]
+    (check "unknown paths" (= [404 404 404 404] [(send "/x") (send "/step/x" {:on "true"}) (send "/input/x" {:on "true"})
+                                                 (:status (handler {:uri "/x" :request-method :get}))]))
+    (check "bad values" (= [400 400 400 400 400]
+                           [(send "/offset") (send "/offset" {:body "{\"offset\":\"1\"}"}) (send "/offset" {:body "nope"})
+                            (send "/align" {:on "maybe"}) (send "/offset/best")]))
+    (check "other sites are refused" (= 403 (:status (handler {:uri "/align" :request-method :post :query-params {"on" "true"}}))))
+    (check "offset is limited" (and (= 204 (send "/offset" {:body "{\"offset\":1e300}"})) (= [engine/max-hold-ms 0] (held))))
+    (check "align off holds nothing" (and (= 204 (send "/align" {:on "false"})) (= [0 0] (held))))
+    (send "/align" {:on "true"})
+    (check "estimating drops the manual offset, for fusion too"
+           (and (= 204 (send "/auto" {:on "true"})) (nil? @(get-in app [:offset :manual]))
+                (not (contains? (:config @(:fusion-settings app)) :offset-ms))))
+    (send "/auto" {:on "false"})
+    (check "back to manual where it was" (= engine/max-hold-ms @(get-in app [:offset :manual])))
+    (send "/offset" {:body "{\"offset\":0}"})
+    (check "buffer is limited" (and (= 204 (send "/buffer" {:body "{\"buffer\":99999}"})) (= engine/max-buffer-ms @live/buffer-ms)))
+    (send "/buffer" {:body "{\"buffer\":0}"})
+    (send "/step/fusion" {:on "true"})
+    (check "fusion runs" (and (some? @(:fusion app)) (contains? @live/analysis :fusion)))
+    (wait-for "fusion reports" #(some? @(get-in app [:offset :sync])))
+    (send "/step/fusion" {:on "false"})
+    (check "fusion stops" (and (nil? @(:fusion app)) (nil? @(get-in app [:offset :sync]))))
+    (send "/input/fnn" {:on "false"})
+    (wait-for "input stops" #(zero? (:active @(get-in fnn [:ctx :state]))))
+    (cv/sleep-ms 200)
+    (check "no picture while off" (nil? @(get-in fnn [:ctx :current])))
+    (send "/input/fnn" {:on "true"})
+    (wait-for "input starts again" #(some? @(get-in fnn [:ctx :current])))
+    (dotimes [_ 3] (send "/input/fnn" {:on "true"}))
+    (wait-for "one worker after several reconnects"
+              #(and (= 1 (:active @(get-in fnn [:ctx :state]))) (some? @(get-in fnn [:ctx :current]))))))
 
 (defn serving [app]
-  (let [handler (web/handler app)
-        status (fn [method uri & [body]] (:status (handler {:uri uri :request-method method :body body})))]
-    (check "unknown paths and methods" (= [404 404 404] [(status :get "/x") (status :post "/") (status :get "/video/x")]))
-    (check "bad offsets" (= [400 400 400] (map #(status :post "/offset" %) ["" "{\"offset\":\"1\"}" "nope"])))
-    (let [stop (http/run-server handler {:port port})]
-      (try
-        (check "page has both feeds"
-               (let [html (slurp (fetch (str url "/") 5 "target/web-page.html"))]
-                 (every? #(str/includes? html %) ["src=\"/video/fnn\"" "id=\"ann-overlay\"" "data-bind:offset"])))
-        (fetch (str url "/video/fnn") 2 "target/web-video.bin")
-        (check "the video has JPEG frames" (sh "[ \"$(LC_ALL=C grep -ac 'Content-Type: image/jpeg' target/web-video.bin)\" -gt 5 ]"))
-        (check "nobody watching any more" (loop [left 100]
-                                            (cond (zero? (http/viewers (get-in app [:feeds :fnn :feed]))) true
-                                                  (zero? left) false
-                                                  :else (do (cv/sleep-ms 20) (recur (dec left))))))
-        ;; Change the offset while a tab is listening. One shell command:
-        ;; macOS may run system() calls one at a time.
-        (let [file "target/web-events.txt"]
-          (check "offset posted"
-                 (sh (str "curl -s -m 2 -o " file " " url "/events & sleep 0.7; "
-                          "curl -sf -m 5 -X POST -d '{\"offset\":-2500}' " url "/offset; posted=$?; wait; exit $posted")))
-          (let [text (slurp file)]
-            (check "ann held" (= [0 2500] (held)))
-            (check "fusion follows" (= -2500 (get-in @(:fusion-settings app) [:config :offset-ms])))
-            (doseq [part ["{\"offset\":0}" "{\"offset\":-2500}" "ANN held back 2.5 s"
-                          "id=\"fnn-overlay\" viewBox=\"0 0 640 480\"" "shown "]]
-              (check (str "the tab gets " part) (str/includes? text part)))))
-        (web/set-offset! app 99999)
-        (check "offset is limited" (= [engine/max-hold-ms 0] (held)))
-        (finally (stop))))
+  (let [video (str "http://127.0.0.1:" (inc port))
+        stop-video (http/run-server (web/video-handler app) {:port (inc port)})
+        stop (http/run-server (web/handler app (inc port)) {:port port})]
+    (try
+      (check "page has both feeds and the controls"
+             (let [html (slurp (fetch (str url "/") 5 "target/web-page.html"))]
+               (every? #(str/includes? html %) ["id=\"fnn-video\"" "id=\"ann-overlay\"" "data-bind:offset" "/step/track"])))
+      (fetch (str video "/fnn") 2 "target/web-video.bin")
+      (check "the video has JPEG frames" (sh "[ \"$(LC_ALL=C grep -ac 'Content-Type: image/jpeg' target/web-video.bin)\" -gt 5 ]"))
+      (wait-for "nobody watching any more" #(zero? (http/viewers (get-in app [:feeds :fnn :feed]))))
+      ;; Change things while three tabs listen. One shell command: macOS may
+      ;; run system() calls one at a time.
+      (let [file #(str "target/web-events-" % ".txt")]
+        (check "controls posted"
+               (sh (str (apply str (for [n [1 2 3]] (str "curl -s -m 3 -o " (file n) " " url "/events & "))) "sleep 0.7; "
+                        post "-d '{\"offset\":-2500}' " url "/offset && " post "'" url "/step/overlay?on=true' && "
+                        post "'" url "/input/ann?on=false'; posted=$?; wait; exit $posted")))
+        (check "ann held" (= [0 2500] (held)))
+        (check "fusion follows" (= -2500 (get-in @(:fusion-settings app) [:config :offset-ms])))
+        (doseq [n [1 2 3] :let [text (slurp (file n))]
+                part ["{\"offset\":0," "{\"offset\":-2500," "ANN held back 2.5 s" "\"_steps\":\" overlay \"" "\"_inputs\":\" fnn \""
+                      "Input stopped" "id=\"fnn-overlay\" viewBox=\"0 0 640 480\"" "shown " "id=\"fit\"" (str video "/fnn?")]]
+          (check (str "tab " n " gets " part) (str/includes? text part))))
+      (wait-for "tabs are forgotten" #(empty? @(:tabs app)))
+      (finally (stop) (stop-video)))
     (check "stopped" (not (sh (str "curl -sf -m 5 " url "/"))))))
 
 (defn -main [& _]
   (options) (overlays)
   (let [app (web/start! live/demo)]
-    (try (serving app) (finally (web/shutdown! app))))
+    (try (controls app) (serving app) (finally (web/shutdown! app))))
   (check "sources closed" (zero? (cv/open-count)))
   (println "web traffic app options, page and server passed"))

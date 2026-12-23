@@ -3,7 +3,11 @@
    No Qt or ImGui, so it runs without a display.
 
    Each feed is an MJPEG <img> with an SVG overlay. One SSE stream per tab
-   carries overlays, readouts and the ANN offset; controls POST signals."
+   carries overlays, readouts and the controls' state, which lives here: a
+   control POSTs its change and every tab is told.
+
+   Video has its own port, as browsers open only about 6 connections per
+   host and port, and an open stream holds one."
   (:include "cvlab/mat_handle.hpp" "cljn_datastar/feed.hpp")
   (:require [clojure.string :as str]
             [cljn-datastar.core :as d*]
@@ -14,18 +18,27 @@
             [cvlab.landmarks :as landmarks]
             [cvlab.live :as live]
             [cvlab.scene-file :as scene-file]
+            [cvlab.sync-strip :as sync-strip]
             [cvlab.traffic :as traffic]
             [cvlab.vision :as cv]
             [cvlab.web.svg :as svg]))
 
-(def usage "usage: traffic.web [config.edn] [--host ADDRESS] [--port N]")
+(def usage "usage: traffic.web [config.edn] [--host ADDRESS] [--port N] [--video-port N (default: port + 1)]")
+
+(defn- port-number [text]
+  (when (and text (re-find #"^\d{1,5}$" text))
+    (let [n (parse-long text)] (when (<= 1 n 65535) n))))
 
 (defn parse-args [args]
   (loop [[a b & more :as args] args opts {:host "127.0.0.1" :port 8080}]
     (cond
-      (empty? args) opts
+      (empty? args) (let [{:keys [port video-port] :as opts} (update opts :video-port #(or % (inc (:port opts))))]
+                      (when (or (= port video-port) (> video-port 65535))
+                        (throw (ex-info (str "The video port must differ from --port and be at most 65535, got " video-port) {})))
+                      opts)
       (and (= a "--host") b) (recur more (assoc opts :host b))
-      (and (= a "--port") b (re-find #"^\d{1,5}$" b)) (recur more (assoc opts :port (parse-long b)))
+      (and (= a "--port") (port-number b)) (recur more (assoc opts :port (port-number b)))
+      (and (= a "--video-port") (port-number b)) (recur more (assoc opts :video-port (port-number b)))
       (or (:config opts) (str/starts-with? a "--")) (throw (ex-info (str usage ", got " a) {:arg a}))
       :else (recur (rest args) (assoc opts :config a)))))
 
@@ -42,48 +55,135 @@
     (when-not (sse event) (swap! tabs disj sse))))
 
 (defn- text-event [id text] (d*/patch-elements-event (h/html [:p {:id id} text]) {}))
+(defn- svg-event [id cmds w h] (d*/patch-elements-event (svg/overlay id cmds w h) {}))
 
-(defn- offset-event [{{:keys [in-use]} :offset}]
-  (d*/patch-signals-event (str "{\"offset\":" @in-use "}") {}))
-
-(defn- show!
-  "A feed has something new: publish its picture and overlay. Engine threads
-   call this; the lock makes them one display, which `take-latest!` needs."
-  [{:keys [tabs] :as app} camera {:keys [ctx config feed lock]}]
-  (http/locking lock
-    (when (engine/take-latest! ctx)
-      (let [state @(:state ctx) {:keys [frame] :as current} @(:current ctx)]
-        (when (and frame (pos? (http/viewers feed)))
-          ;; Mat -> JPEG -> server without a jank string.
-          (cv/native #(cpp/cljn_datastar.publish feed "image/jpeg"
-                        (cpp/cvlab.mat_jpeg frame (cpp/cast cpp/int jpeg-quality))) {:op :jpeg}))
-        (when (seq @tabs)
-          (let [{:keys [width height]} (if frame (cv/size frame) {:width 1280 :height 720})
-                cmds (live/feed-scene camera @config state current (contains? @live/analysis :overlay) width height)]
-            (broadcast! app (str (d*/patch-elements-event (svg/overlay (str (name camera) "-overlay") cmds width height) {})
-                                 (text-event (str (name camera) "-text") (live/feed-text state current))))))))))
+(defn- controls-event
+  "Every control's state. Signals starting with _ are never sent back."
+  [{:keys [offset feeds]}]
+  (let [names (fn [ks] (str/join " " (map name ks)))]
+    (d*/patch-signals-event
+      (str "{\"offset\":" @(:in-use offset) ",\"buffer\":" @live/buffer-ms
+           ",\"_auto\":" (nil? @(:manual offset)) ",\"_align\":" (boolean @(:align? offset))
+           ",\"_best\":" (some? (live/best-fit @(:sync offset)))
+           ;; Space around each name, so that includes(' track ') is exact.
+           ",\"_steps\":\" " (names (sort @live/analysis)) " \""
+           ",\"_inputs\":\" " (names (for [camera live/cameras :when @(:on? (get feeds camera))] camera)) " \"}")
+      {})))
 
 (defn- align-text [{:keys [feeds]}]
   (live/align-text (into {} (for [[camera hold] live/holds] [camera @hold]))
                    (into {} (for [[camera {:keys [ctx]}] feeds] [camera (:refill-ms @(:state ctx))]))))
 
-(defn set-offset!
-  "Make ms ANN's offset, here and in fusion, and tell every tab."
-  [{:keys [offset fusion-settings] :as app} ms]
-  (let [ms (max (- offset-limit-ms) (min offset-limit-ms (long ms)))]
-    (reset! (:manual offset) ms)
-    (live/apply-offset! offset)
-    (swap! fusion-settings assoc-in [:config :offset-ms] ms)
-    (broadcast! app (str (offset-event app) (text-event "align" (align-text app))))))
+(defn- sync-event [{:keys [offset status] :as app}]
+  (let [sync @(:sync offset) steps @live/analysis]
+    (str (text-event "fusion" @status) (text-event "align" (align-text app))
+         (svg-event "strip" (sync-strip/scene sync steps 340 120) 340 120)
+         (svg-event "fit" (sync-strip/offset-scene sync steps @(:in-use offset) offset-limit-ms 340 90) 340 90))))
+
+(defn- feed-event
+  "A feed's overlay and readout. Hold the feed's lock: it reads the frame."
+  [camera {:keys [ctx config on?]}]
+  (let [state @(:state ctx) {:keys [frame] :as current} @(:current ctx) id (name camera)
+        {:keys [width height]} (if frame (cv/size frame) {:width 1280 :height 720})]
+    (str (svg-event (str id "-overlay")
+                    (live/feed-scene camera @config state current (contains? @live/analysis :overlay) width height)
+                    width height)
+         (text-event (str id "-text") (if @on? (live/feed-text state current) "Input stopped")))))
+
+(defn- show!
+  "A feed has something new: publish its picture and overlay. Engine threads
+   call this; the lock makes them one display, which `take-latest!` needs."
+  [{:keys [tabs] :as app} camera {:keys [ctx feed lock on?] :as f}]
+  (http/locking lock
+    ;; Always take: it clears the flag without which there is no next call.
+    (when (and (engine/take-latest! ctx) @on?)
+      (let [{:keys [frame]} @(:current ctx)]
+        (when (and frame (pos? (http/viewers feed)))
+          ;; Mat -> JPEG -> server without a jank string.
+          (cv/native #(cpp/cljn_datastar.publish feed "image/jpeg"
+                        (cpp/cvlab.mat_jpeg frame (cpp/cast cpp/int jpeg-quality))) {:op :jpeg})))
+      (when (seq @tabs) (broadcast! app (feed-event camera f))))))
 
 ;; ---- the app ------------------------------------------------------------------
 
 (defn- make-feed [camera config-in]
   (let [config (atom config-in) history (atom {})]
-    {:config config :history history :feed (http/feed) :lock (http/lock)
+    {:config config :history history :feed (http/feed) :lock (http/lock) :on? (atom true)
      :ctx (engine/make {:timestamps? true :retry (:retry config-in {}) :buffer-ms live/buffer-ms
                         :hold-ms (get live/holds camera)
                         :make-process #(traffic/processor camera config history % live/analysis)})}))
+
+(defn- on-fusion!
+  "Fusion's thread, about once a second. Must not take the controls lock:
+   stopping fusion waits for this while holding it."
+  [{:keys [offset status shown] :as app} {:keys [text sync]}]
+  (reset! status text)
+  (reset! (:sync offset) sync)
+  (when-not @(:manual offset) (live/apply-offset! offset))
+  ;; Only news: a repeat would undo a slider being dragged.
+  (let [event (controls-event app)]
+    (when (not= event (first (reset-vals! shown event))) (broadcast! app event)))
+  (when (seq @(:tabs app)) (broadcast! app (sync-event app))))
+
+(defn- run-fusion!
+  "Start or stop fusion as the analysis steps say. Hold the controls lock."
+  [{:keys [fusion fusion-settings feeds offset status] :as app}]
+  (let [wanted? (contains? @live/analysis :fusion)]
+    (cond
+      (and wanted? (nil? @fusion))
+      (reset! fusion (fusion/start! fusion-settings
+                                    (into {} (for [[camera feed] feeds] [camera (:history feed)]))
+                                    {:on-result #(on-fusion! app %)}))
+      (and (not wanted?) @fusion)
+      (do (fusion/stop! @fusion)
+          (reset! fusion nil)
+          (reset! (:sync offset) nil)
+          (reset! status "Fusion off")))))
+
+(defn- change!
+  "Run f as the only control change, then tell every tab."
+  [{:keys [controls shown] :as app} f]
+  (http/locking controls
+    (f)
+    (let [event (controls-event app)]
+      (reset! shown event)
+      (broadcast! app (str event (sync-event app))))))
+
+(defn- clamp [lo hi x] (long (max lo (min hi x))))
+
+(defn set-offset!
+  "Make ms ANN's offset, here and in fusion; nil estimates it from traffic."
+  [{:keys [offset fusion-settings] :as app} ms]
+  (change! app
+    (fn []
+      (let [ms (when ms (clamp (- offset-limit-ms) offset-limit-ms ms))]
+        (reset! (:manual offset) ms)
+        (live/apply-offset! offset)
+        (swap! fusion-settings update :config #(if ms (assoc % :offset-ms ms) (dissoc % :offset-ms)))))))
+
+(defn set-align! [{:keys [offset] :as app} on?]
+  (change! app (fn [] (reset! (:align? offset) on?) (live/apply-offset! offset))))
+
+(defn set-buffer! [app ms]
+  (change! app (fn [] (reset! live/buffer-ms (clamp 0 engine/max-buffer-ms ms)))))
+
+(defn set-step! [app step on?]
+  (change! app (fn [] (swap! live/analysis (if on? conj disj) step) (run-fusion! app))))
+
+(defn set-input!
+  "Stop a feed, and start it again if on?; so true also reconnects."
+  [{:keys [feeds controls] :as app} camera on?]
+  (let [{:keys [ctx config history lock] on :on? :as feed} (get feeds camera)]
+    (change! app
+      (fn []
+        (reset! on on?)
+        (http/locking lock
+          (live/clear-feed! ctx history)
+          (broadcast! app (feed-event camera feed)))
+        (live/restart! ctx (:source @config)
+                       {:wanted? #(deref on) :done (fn [])
+                        ;; The lock keeps a late start from following a stop.
+                        :later! (fn [ms f] (future (cv/sleep-ms ms) (http/locking controls (f))))})))))
 
 (defn start!
   "Open the feeds, and fusion if the config's :analysis asks for it."
@@ -92,40 +192,81 @@
   (reset! live/buffer-ms (long (:buffer-ms config live/default-buffer-ms)))
   (let [app {:config config :tabs (atom #{}) :offset (live/offset (:offset-ms config))
              :feeds (into {} (for [camera live/cameras] [camera (make-feed camera (get config camera))]))
-             :fusion-settings (atom {:config config :matrix (landmarks/matrix (vec (:pairs config)))})}]
+             :fusion-settings (atom {:config config :matrix (landmarks/matrix (vec (:pairs config)))})
+             :fusion (atom nil) :status (atom "Local counts only")
+             ;; The last controls event, and the lock for changing controls.
+             :shown (atom nil) :controls (http/lock)
+             :connections (atom 0)}]
     (live/apply-offset! (:offset app))
     (doseq [[camera {:keys [ctx] :as feed}] (:feeds app)]
       (engine/set-notify! ctx #(show! app camera feed))
       (engine/start! ctx (:source (get config camera))))
-    (assoc app :fusion
-      (when (contains? @live/analysis :fusion)
-        (fusion/start! (:fusion-settings app) (into {} (for [[camera feed] (:feeds app)] [camera (:history feed)]))
-                       {:on-result (fn [{:keys [text sync]}]
-                                     (reset! (get-in app [:offset :sync]) sync)
-                                     (when-not @(get-in app [:offset :manual])
-                                       (live/apply-offset! (:offset app))
-                                       (broadcast! app (offset-event app)))
-                                     (broadcast! app (str (text-event "fusion" text)
-                                                          (text-event "align" (align-text app)))))})))))
+    (change! app #(run-fusion! app))
+    app))
 
-(defn shutdown! [{:keys [feeds fusion]}]
-  (some-> fusion fusion/stop!)
-  (doseq [{:keys [ctx]} (vals feeds)] (engine/cancel! ctx))
+(defn shutdown! [{:keys [feeds fusion controls]}]
+  (http/locking controls
+    (doseq [{:keys [on? ctx]} (vals feeds)] (reset! on? false) (engine/cancel! ctx))
+    (some-> @fusion fusion/stop!)
+    (reset! fusion nil))
   (doseq [{:keys [ctx feed]} (vals feeds)]
     (engine/shutdown! ctx)
     (http/close-feed! feed)))
 
-;; ---- HTTP ---------------------------------------------------------------------
+;; ---- the page -----------------------------------------------------------------
 
 (def style "
   body { margin: 0; background: #181818; color: #ddd; font: 14px system-ui; }
   main { display: grid; grid-template-columns: minmax(0, 1fr) 22rem; gap: .5rem; padding: .5rem; }
   .feed { position: relative; aspect-ratio: 16 / 9; background: #000; margin-bottom: .5rem; }
   .feed > * { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
-  input[type=range] { width: 100%; }
+  .steps { display: grid; grid-template-columns: 1fr 1fr; }
+  .panel svg { width: 100%; display: block; margin: .5rem 0; }
+  .panel p { margin: .5rem 0; overflow-wrap: anywhere; }
+  .offline { background: #b71c1c; padding: .5rem; }
+  h2 { font-size: 1rem; margin: 1rem 0 .25rem; }
+  input[type=range] { width: 100%; box-sizing: border-box; }
+  input[type=number] { width: 6rem; }
 ")
 
-(defn page [{:keys [offset]}]
+(defn- switch
+  "A checkbox showing the JS expression `checked` and posting to url?on=."
+  [label checked url]
+  [:label [:input {:type "checkbox" "data-effect" (str "el.checked = " checked)
+                   "data-on:change" (str "@post('" url "?on=' + el.checked)")}] " " label])
+
+(defn- number-box [signal lo hi step url attrs]
+  [:input (merge {:type "number" :min lo :max hi :step step (str "data-bind:" signal) true
+                  "data-on:change" (d*/sse-post url)} attrs)])
+
+(defn- panel []
+  [:div.panel
+   [:p.offline {:style "display: none" "data-show" "$_offline"} "Connection lost, retrying..."]
+   [:h2 "Analysis steps"]
+   [:div.steps (for [[k label] live/analysis-steps]
+                 (switch label (str "$_steps.includes(' " (name k) " ')") (str "/step/" (name k))))]
+   [:p [:label "Buffer: " (number-box "buffer" 0 engine/max-buffer-ms 500 "/buffer" {}) " ms"]]
+   [:p#fusion]
+   [:svg#strip]
+   [:h2 "ANN offset"]
+   [:p (number-box "offset" (- offset-limit-ms) offset-limit-ms 100 "/offset"
+                   {"data-attr:disabled" "$_auto" "aria-label" "ANN offset in ms"}) " ms "
+    [:button {"data-on:click" (str "$offset = 0; " (d*/sse-post "/offset"))} "0"] " "
+    [:button {"data-on:click" (d*/sse-post "/offset/best") "data-attr:disabled" "!$_best"} "Use best fit"]]
+   ;; change, not input: every delay passed on the way would drop buffered frames.
+   [:input {:type "range" :min (- offset-limit-ms) :max offset-limit-ms :step 100 "aria-label" "ANN offset"
+            "data-bind:offset" true "data-attr:disabled" "$_auto" "data-on:change" (d*/sse-post "/offset")}]
+   [:svg#fit]
+   [:div.steps (switch "Align pictures" "$_align" "/align") (switch "Estimate from traffic" "$_auto" "/auto")]
+   [:p#align]
+   (for [camera live/cameras :let [id (name camera)]]
+     [:section [:h2 (str/upper-case id)]
+      (switch "Input on" (str "$_inputs.includes(' " id " ')") (str "/input/" id)) " "
+      [:button {"data-on:click" (str "@post('/input/" id "?on=true')")
+                "data-attr:disabled" (str "!$_inputs.includes(' " id " ')")} "Reconnect"]
+      [:p {:id (str id "-text")}]])])
+
+(defn page []
   (h/html
     (h/raw "<!doctype html>")
     [:html {:lang "en"}
@@ -135,46 +276,82 @@
       [:title "Shibuya traffic"]
       [:script {:type "module" :src d*/CDN-url}]
       [:style (h/raw style)]]
-     [:body {"data-signals:offset" @(:in-use offset) "data-init" (d*/sse-get "/events")}
+     [:body {"data-signals" "{offset: 0, buffer: 0, _auto: false, _align: false, _best: false, _steps: '', _inputs: '', _offline: false}"
+             "data-on:datastar-fetch__document" "if (evt.detail.type === 'retrying') $_offline = true"
+             ;; Datastar gives up after 10 tries, and at a clean end, by default.
+             "data-init" (d*/sse-get "/events" "{retry: 'always', retryMaxCount: Infinity, retryMaxWait: 5000}")}
       [:main
        [:div (for [camera live/cameras :let [id (name camera)]]
-               [:div.feed [:img {:src (str "/video/" id) :alt (str/upper-case id)}] [:svg {:id (str id "-overlay")}]])]
-       [:div
-        [:label "ANN offset: " [:output {"data-text" "($offset / 1000).toFixed(1) + ' s'"}]
-         ;; change, not input: every delay passed on the way would drop buffered frames.
-         [:input {:type "range" :min (- offset-limit-ms) :max offset-limit-ms :step 100
-                  "data-bind:offset" true "data-on:change" (d*/sse-post "/offset")}]]
-        [:p#align] [:p#fusion]
-        (for [camera live/cameras]
-          [:section [:h2 (str/upper-case (name camera))] [:p {:id (str (name camera) "-text")}]])]]]]))
+               [:div.feed [:img {:id (str id "-video")}] [:svg {:id (str id "-overlay")}]])]
+       (panel)]]]))
+
+(defn- videos-event
+  "Points the <img>s at the video port. The number makes a returning tab load
+   them again; its old streams ended with the server or when it was hidden."
+  [n server-name video-port]
+  (d*/patch-elements-event
+    (h/html (for [camera live/cameras :let [id (name camera)]]
+              [:img {:id (str id "-video") :alt (str/upper-case id)
+                     :src (str "http://" server-name ":" video-port "/" id "?" n)
+                     ;; Hidden tabs would use up the browser's connections.
+                     "data-on:visibilitychange__document" "document.hidden && el.removeAttribute('src')"}]))
+    {}))
+
+;; ---- HTTP ---------------------------------------------------------------------
 
 (defn- heartbeat! [sse]
   (when (sse ": keepalive\n\n") (http/after! sse 15000 #(heartbeat! sse))))
 
-(defn- events [{:keys [tabs] :as app} request]
+(defn- events [{:keys [tabs feeds connections] :as app} video-port request]
   (d*/->sse-response request
     {:on-open (fn [sse]
                 (swap! tabs conj sse)
-                (sse (str (offset-event app) (text-event "align" (align-text app))))
+                (sse (str (controls-event app) (d*/patch-signals-event "{\"_offline\":false}" {}) (sync-event app)
+                          (videos-event (swap! connections inc) (:server-name request) video-port)))
+                (doseq [[camera {:keys [lock] :as feed}] feeds]
+                  (http/locking lock (sse (feed-event camera feed))))
                 (heartbeat! sse))
      :on-close (fn [sse] (swap! tabs disj sse))}))
 
-(defn- post-offset [app request]
-  (let [ms (get (d*/read-signals request) "offset")]
-    (if (integer? ms)
-      (do (set-offset! app ms) {:status 204})
-      {:status 400 :headers {"Content-Type" "text/plain"} :body "Expected an integer offset in ms"})))
+(defn- plain [status text] {:status status :headers {"Content-Type" "text/plain"} :body text})
 
-(defn handler [app]
-  (let [videos (into {} (for [[camera {:keys [feed]}] (:feeds app)] [(str "/video/" (name camera)) feed]))]
-    (fn [{:keys [uri request-method] :as request}]
-      (let [route [(if (= :head request-method) :get request-method) uri]]
-        (cond
-          (= [:get "/"] route) {:status 200 :headers {"Content-Type" "text/html; charset=utf-8"} :body (page app)}
-          (= [:get "/events"] route) (events app request)
-          (= [:post "/offset"] route) (post-offset app request)
-          (and (= :get (first route)) (get videos uri)) (http/frames (get videos uri))
-          :else {:status 404 :headers {"Content-Type" "text/plain"} :body "Not found"})))))
+(defn- control!
+  "Apply a POST. Returns false for an unknown control, nil for a bad value."
+  [app uri request]
+  (let [[_ kind target] (re-find #"^/([a-z]+)(?:/([a-z-]+))?$" uri)
+        target (when (not-empty target) (keyword target))
+        on? (get {"true" true "false" false} (get-in request [:query-params "on"]))
+        ;; Runs f with the value unless it's missing.
+        with (fn [value f] (when (some? value) (f value) true))
+        signal (fn [k] (let [v (get (d*/read-signals request) k)] (when (number? v) v)))]
+    (cond
+      (= uri "/offset") (with (signal "offset") #(set-offset! app %))
+      (= uri "/offset/best") (with (live/best-fit @(get-in app [:offset :sync])) #(set-offset! app %))
+      (= uri "/auto") (with on? #(set-offset! app (when-not % @(get-in app [:offset :in-use]))))
+      (= uri "/align") (with on? #(set-align! app %))
+      (= uri "/buffer") (with (signal "buffer") #(set-buffer! app %))
+      (and (= kind "step") (some #(= target (first %)) live/analysis-steps)) (with on? #(set-step! app target %))
+      (and (= kind "input") (some #{target} live/cameras)) (with on? #(set-input! app target %))
+      :else false)))
+
+(defn handler [app video-port]
+  (fn [{:keys [uri request-method] :as request}]
+    (let [get? (#{:get :head} request-method)]
+      (cond
+        (and get? (= uri "/")) {:status 200 :headers {"Content-Type" "text/html; charset=utf-8"} :body (page)}
+        (and (= :get request-method) (= uri "/events")) (events app video-port request)
+        ;; Other sites can't send this header, so they can't press our buttons.
+        (and (= :post request-method) (not (d*/datastar-request? request))) (plain 403 "Not from the page")
+        (= :post request-method) (case (control! app uri request)
+                                   true {:status 204}
+                                   nil (plain 400 "Bad value")
+                                   (plain 404 "Not found"))
+        :else (plain 404 "Not found")))))
+
+(defn video-handler [app]
+  (let [videos (into {} (for [[camera {:keys [feed]}] (:feeds app)] [(str "/" (name camera)) feed]))]
+    (fn [{:keys [uri request-method]}]
+      (if-let [feed (and (= :get request-method) (get videos uri))] (http/frames feed) (plain 404 "Not found")))))
 
 (defn load-config
   "The config at path with its saved scene, or the demo."
@@ -184,11 +361,15 @@
     live/demo))
 
 (defn -main [& args]
-  (let [{:keys [host port config]} (parse-args args)
-        config (load-config config)]
-    (when-not (loopback? host)
-      (println "Warning: there is no login or encryption; anyone who can reach" host "can use this app"))
-    (println (str "Serving on http://" (if (str/includes? host ":") (str "[" host "]") host) ":" port))
-    (let [app (start! config)]
-      (try (http/run-server (handler app) {:host host :port port :join? true})
-           (finally (shutdown! app))))))
+  (let [{:keys [host port video-port config]} (parse-args args)
+        app (start! (load-config config))]
+    (try
+      (let [stop-video (http/run-server (video-handler app) {:host host :port video-port})]
+        (try
+          (when-not (loopback? host)
+            (println "Warning: there is no login or encryption; anyone who can reach" host "can use this app"))
+          (println (str "Serving on http://" (if (str/includes? host ":") (str "[" host "]") host) ":" port
+                        ", video on port " video-port))
+          (http/run-server (handler app video-port) {:host host :port port :join? true})
+          (finally (stop-video))))
+      (finally (shutdown! app)))))
