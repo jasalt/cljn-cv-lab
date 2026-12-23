@@ -20,7 +20,7 @@ kept for history.
                    │  shells: one per toolkit, same design
                    ├─ src/cvlab/qt/                 # retained: main, panel, canvas, image
                    ├─ src/cvlab/imgui/              # immediate: main, panel, canvas, texture
-                   ├─ src/cvlab/web/                # browser: traffic.web, MJPEG + SVG overlays, no Qt or ImGui (in progress)
+                   ├─ src/cvlab/web/                # browser: traffic.web, MJPEG + SVG overlays, no Qt or ImGui
                    │  jank-imgui additions (project-local, upstreamable)
                    ├─ ext/jank-imgui/               # overlay units, harness, upstream.edn
                    ├─ bench/cvlab/bench.jank        # bb bench: Mat vs QImage handles

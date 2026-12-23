@@ -39,6 +39,7 @@ Run these inside `nix develop`.
 | `bb dev qt` or `bb dev imgui` | The lab with a REPL for live editing | |
 | `bb run traffic.main` | [Traffic demo](#shibuya-traffic-demo) on test patterns | |
 | `bb run traffic.main traffic.edn` | Traffic demo on the two livestreams | `yt-dlp`, `bb models` |
+| `bb run traffic.web traffic.edn` | Traffic demo [in a browser](docs/traffic.md#in-a-browser), no Qt | `yt-dlp`, `bb models` |
 | `bb traffic:day` | Traffic demo on a daytime recording, analysis on | a recording, `bb models` |
 | `bb record traffic.edn 360` | Records both livestreams for 6 minutes | `yt-dlp`, `ffmpeg` |
 | `bb run label.main <recording.ts>` | [Label window](#label-window) for marking up a recording | a recording |

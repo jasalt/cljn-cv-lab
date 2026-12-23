@@ -38,6 +38,28 @@ Without a config, the same window runs on two test patterns:
 
 ![Synthetic sources](img/traffic-synthetic.jpg)
 
+## In a browser
+
+`traffic.web` is the Live page without Qt, so it also runs on a machine with no
+display:
+
+```sh
+bb run traffic.web target/traffic-day.edn   # then open http://127.0.0.1:8080
+```
+
+Every open tab shows the same session: a change in one appears in the others.
+The Scene, Pairs and Label pages are Qt only so far, but a saved scene is used.
+
+| Option | Default | |
+|---|---|---|
+| `--host` | `127.0.0.1` | `0.0.0.0` lets other machines connect. There is **no login or encryption**, so only do this on a network you trust. |
+| `--port` | 8080 | The page and its controls |
+| `--video-port` | port + 1 | The video. Other machines must be able to reach it too. |
+
+Video takes about [68 Mbit/s per tab](measurements/2026-12-24-web-mjpeg.md);
+hidden tabs stop theirs. The page loads Datastar from a CDN, so the browser
+needs internet access.
+
 ## Analysis per frame
 
 ```text
