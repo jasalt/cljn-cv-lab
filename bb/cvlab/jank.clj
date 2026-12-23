@@ -13,6 +13,8 @@
 
 (defn prepare! [flavour]
   (env/check!)
+  (when (and env/macos? (#{:imgui :imgui-overlay} flavour))
+    (throw (ex-info "The ImGui targets need Linux; on macOS use the Qt ones" {:flavour flavour})))
   (when-not (= flavour :imgui-overlay) (native/build! flavour))
   (when (#{:imgui :imgui-overlay} flavour) (imgui/build!)))
 

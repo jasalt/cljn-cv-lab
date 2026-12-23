@@ -3,7 +3,7 @@
             [babashka.process :as p]
             [clojure.string :as str]))
 
-(def ^:private macos?
+(def macos?
   (str/starts-with? (System/getProperty "os.name") "Mac"))
 
 (defn pkg [& args]

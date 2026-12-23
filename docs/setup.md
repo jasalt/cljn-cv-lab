@@ -70,7 +70,7 @@ nix develop -c bb dev qt --youtube 'https://www.youtube.com/watch?v=dfVK7ld38Ys'
 nix develop -c bb run qt.main        # AOT binary target/qt.main (no nREPL)
 nix develop -c bb run imgui.main     # AOT binary target/imgui.main
 nix develop -c bb release             # macOS standalone .app + zip in release/
-nix develop -c bb test               # all tests (or core / qt / imgui / names)
+nix develop -c bb test               # all tests (or core / qt / imgui / names); no ImGui on macOS
 nix develop -c bb check:boundary     # toolkit isolation; runs first in bb test
 nix develop -c bb test:bb            # build tooling tests
 nix develop -c bb overlay:test       # jank-imgui overlay checks and tests

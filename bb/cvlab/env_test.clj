@@ -11,7 +11,10 @@
 (deftest filtering
   (is (= ["qt.window-test"] (map key (tests/select-tests ["qt.window-test"]))))
   (is (every? #(= :qt (:flavour (val %))) (tests/select-tests ["qt"])))
-  (is (thrown? Exception (tests/select-tests ["missing"]))))
+  (is (thrown? Exception (tests/select-tests ["missing"])))
+  (let [flavours (fn [macos?] (set (map (comp :flavour val) (tests/select-tests [] {:macos? macos?}))))]
+    (is (= #{:core :qt} (flavours true)))
+    (is (= #{:core :qt :imgui :imgui-overlay} (flavours false)))))
 
 (deftest build-job-limit
   (is (= 1 (tests/job-limit nil)))
