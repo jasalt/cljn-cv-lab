@@ -161,7 +161,7 @@
   "Build the Qt AOT binary and assemble release/cljn-cv-lab-macos-<arch>/
    cljn-cv-lab.app plus a sibling .zip. macOS only. Ad-hoc signed for local
    use; optionally set CVLAB_RELEASE_SIGN_IDENTITY to a Developer ID identity
-   for distribution (see README)."
+   for distribution (see docs/release.md)."
   []
   (when-not (macos?)
     (throw (ex-info "bb release is currently macOS-only" {:os (System/getProperty "os.name")})))
