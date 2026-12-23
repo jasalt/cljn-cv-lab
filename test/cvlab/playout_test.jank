@@ -66,6 +66,25 @@
         ws (map po/media-wall-ms due)]
     (check "stamped" (every? some? ws))
     (check "stamps 33 ms apart" (every? (fn [[a b]] (< (abs (- (- b a) 33.333)) 2)) (partition 2 1 ws))))
+  ;; One signed offset holds back whichever feed is ahead.
+  (check "holds" (= [{:fnn 0 :ann 0} {:fnn 500 :ann 0} {:fnn 0 :ann 500}] (map po/holds [0 500 -500])))
+  ;; A longer delay: still until filled, then exactly that much later, with
+  ;; the same stamps; a shorter one skips forward.
+  (let [run (fn [s from to d]
+              (reduce (fn [[s out] t]
+                        (let [[s due] (po/take-due (enq s t (double t) d) t d)]
+                          [s (into out (map (fn [i] [t (:pts i) (po/media-wall-ms i)]) due))]))
+                      [s []] (range from to 20)))
+        [s a] (run (po/start) 0 3000 1000)
+        [s b] (run s 3000 8000 3000)
+        [s c] (run s 8000 10000 1000)
+        behind (fn [out] (let [[t pts _] (peek out)] (- t pts)))]
+    (check (str "1 s behind: " (behind a)) (< (abs (- (behind a) 1000)) 60))
+    (check (str "held about 2 s: " (ffirst b)) (< 4800 (ffirst b) 5200))
+    (check (str "then 3 s behind: " (behind b)) (< (abs (- (behind b) 3000)) 60))
+    (check (str "back to 1 s: " (behind c)) (< (abs (- (behind c) 1000)) 60))
+    (check "stamps don't move with the delay"
+           (every? (fn [[_ pts w]] (< (abs (- w pts)) 60)) (concat a b c))))
   ;; Frames without pts are due at once.
   (let [[s _] (po/enqueue (po/start) {:pts nil :id :x} 0 2000 10)]
     (check "no pts: due at once" (= 1 (count (second (po/take-due s 0 2000))))))
