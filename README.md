@@ -111,6 +111,15 @@ Shibuya footage. Reject clips showing `次のライブ配信までお待ちく�
 ffmpeg -i ann.ts -vf 'fps=1/20,scale=320:-1,tile=4x5' -frames:v 1 ann-review.jpg
 ```
 
+For development without the live feeds, `bb traffic:day` opens the window on
+the longest recording started between 07:00 and 16:30 Tokyo time, with
+detection, tracking, history, overlay and fusion on. `bb traffic:day <dir>`
+uses any other recording. It generates `target/traffic-day.edn` from
+`traffic.edn` on every run, with the Core ML detector if its package is in the
+models directory. In any config, `:analysis #{:detect :track ...}` sets the
+steps on at start. Both files play on one clock and loop together
+(`:paced? true :loop-ms n` in a `:file` source); a slow detector drops frames.
+
 To replay a recording through one camera's detector, masks and tracker, run
 `bb run replay.main traffic.edn fnn target/recordings/<timestamp>/fnn.ts out.edn 3`.
 It processes every third frame and stamps each one with media time, not CPU

@@ -12,14 +12,15 @@
   fixtures (cvlab.fixtures/fetch!)
   models   (cvlab.models/fetch!)
   record   {:requires ([cvlab.record :as record]) :task (apply record/record! *command-line-args*)}
+  traffic:day {:requires ([cvlab.recorded :as recorded]) :task (apply recorded/run! *command-line-args*)}
   check:boundary (checks/boundary!)
   overlay:check {:requires ([cvlab.overlay :as overlay]) :task (overlay/check!)}
   overlay:status {:requires ([cvlab.overlay :as overlay]) :task (overlay/status!)}
   overlay:branch {:requires ([cvlab.overlay :as overlay]) :task (overlay/branch! (first *command-line-args*))}
   overlay:test {:requires ([cvlab.overlay :as overlay]) :task (overlay/test!)}
   test     (do (checks/boundary!) (tests/suite! *command-line-args*))
-  test:bb  {:requires ([cvlab.env-test] [cvlab.overlay-test] [clojure.test :as t])
-            :task (when-not (t/successful? (t/run-tests 'cvlab.env-test 'cvlab.overlay-test))
+  test:bb  {:requires ([cvlab.env-test] [cvlab.overlay-test] [cvlab.recorded-test] [clojure.test :as t])
+            :task (when-not (t/successful? (t/run-tests 'cvlab.env-test 'cvlab.overlay-test 'cvlab.recorded-test))
                     (System/exit 1))}
   release  (release/release!)
   clean    (doseq [path (fs/glob "target" "*")

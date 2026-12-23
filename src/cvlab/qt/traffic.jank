@@ -281,5 +281,7 @@
 
 (defn -main [& args]
   (let [config (if-let [path (first args)] (read-string (slurp path)) demo) contexts (atom {})]
-    (try (qt/run! #(ui config contexts {:scene-path (when-let [p (first args)] (scene-file/path-for p))}))
+    (try ;; The config's :analysis is the set of steps on at start.
+         (qt/run! #(ui config contexts {:scene-path (when-let [p (first args)] (scene-file/path-for p))
+                                        :analysis (:analysis config)}))
          (finally (shutdown! contexts)))))
