@@ -62,13 +62,13 @@
   (when (:timestamps? ctx)
     (let [ms (cv/position-ms src)] (when (>= ms 0) ms))))
 
-(defn- grab! [ctx worker src n]
+(defn- grab! [ctx worker src n paced-ms]
   ;; Stamped at read, before the frame waits for inference.
   (let [m (cv/grab src)]
     (try
       {:frame m :stamp {:frame-id n :generation (:generation worker)
                         :acquired-ms (long (* 1000 (cv/now-seconds)))
-                        :source-ms (media-ms ctx src)}}
+                        :source-ms (or paced-ms (media-ms ctx src))}}
       (catch cpp/jank.runtime.object_ref e (cv/release! m) (throw e)))))
 
 (defn- count-grab!
@@ -113,6 +113,46 @@
 
 (defn- now-ms [] (* 1000.0 (cv/now-seconds)))
 
+;; Zero of the clock all paced files play on.
+(defonce epoch-ms (now-ms))
+
+(defn paced-position
+  "{:lap :frame} a paced file is at, t ms after the epoch."
+  [t period-ms fps]
+  (let [t (long (max 0 t)) lap (quot t period-ms)]
+    {:lap lap :frame (long (/ (* (- t (* lap period-ms)) fps) 1000.0))}))
+
+(defn- pacer
+  "For a {:kind :file :paced? true} source, which arrives like a live stream:
+   a function that waits until the next frame is due and returns its media
+   time. All paced files run on one clock and wrap together when they share
+   :loop-ms, so two recordings made at once stay in step, also after a
+   reconnect. Media time runs on over a wrap, so buffers and tracks survive."
+  [ctx worker src spec]
+  (let [fps (or (cv/fps src) 30.0)
+        own (long (/ (* 1000.0 (or (cv/frame-count src)
+                                   (throw (ex-info "paced source needs a seekable file" {:spec spec}))))
+                     fps))
+        period (min own (long (or (:loop-ms spec) own)))
+        _ (when-not (pos? period) (throw (ex-info "paced source has no length" {:spec spec})))
+        clock (fn [] (- (now-ms) epoch-ms))
+        at (atom nil)
+        media (fn [{:keys [lap frame]}] (+ (* lap period) (/ (* 1000.0 frame) fps)))
+        go! (fn [p] (cv/seek! src (:frame p)) (reset! at p))]
+    (fn []
+      (let [p @at]
+        (cond
+          ;; At the start, and when reading fell behind: jump to now.
+          (or (nil? p) (< (media p) (- (clock) 1000))) (go! (paced-position (clock) period fps))
+          (>= (/ (* 1000.0 (:frame p)) fps) period) (go! {:lap (inc (:lap p)) :frame 0})))
+      (let [ms (media @at)]
+        (loop []
+          (let [wait (- ms (clock))]
+            (when (and (pos? wait) (running? ctx worker))
+              (cv/sleep-ms (max 1 (min 20 (long wait)))) (recur))))
+        (swap! at update :frame inc)
+        ms))))
+
 ;; Buffered live frames are kept as YUV 4:2:0 (half the bytes of BGR) and
 ;; turned back into BGR when played. The streams are 4:2:0 already; the round
 ;; trip costs about 0.3 ms each way per 720p frame and changes detections
@@ -156,7 +196,9 @@
   ;; Only opt-in live sources drain continuously. The reader owns the source
   ;; and queues frames; the consumer plays them out (see cvlab.playout) and
   ;; owns each frame it takes. With no delay that is the newest frame.
-  (let [src (cv/open! spec) live? (:live? spec) done (atom false)
+  (let [src (cv/open! spec) paced? (:paced? spec) live? (or paced? (:live? spec)) done (atom false)
+        ;; Made on first use, inside the try that closes src.
+        pace (delay (pacer ctx worker src spec))
         queue (atom (po/start))
         window (atom {:t0 (cv/now-seconds) :n 0 :gap 0.0 :last nil})
         consumer (when live? (future (consume! ctx worker queue done)))]
@@ -164,7 +206,7 @@
       (loop [n 0]
         (when (running? ctx worker)
           (let [start (cv/now-seconds)
-                v (try (grab! ctx worker src n)
+                v (try (grab! ctx worker src n (when paced? (@pace)))
                        (catch cpp/jank.runtime.object_ref e
                          ;; A live stream that ends or fails first plays out
                          ;; what it buffered.

@@ -132,6 +132,26 @@
         (cv/sleep-ms 300)
         (check "delay 0 empties the buffer" (zero? (or (:buffered @(:state ctx)) 0)))
         (finally (engine/stop! ctx 3000) (engine/drop-current! ctx))))
+    ;; Paced files: one clock, so two of different length stay in step over
+    ;; the shared loop, and a hold puts one behind the other.
+    (check "paced position wraps" (= [{:lap 0 :frame 0} {:lap 0 :frame 15} {:lap 2 :frame 5}]
+                                     (map #(engine/paced-position % 2000 10) [0 1500 4500])))
+    (let [make (fn [path frames hold]
+                 (cv/write-test-video! path {:width 64 :height 48 :frames frames :fps 10})
+                 (let [last-ms (atom nil)]
+                   {:last last-ms
+                    :spec {:kind :file :path path :paced? true :loop-ms 2000}
+                    :ctx (engine/make {:timestamps? true :buffer-ms (atom 300) :hold-ms (atom hold)
+                                       :process (fn [m stamp] (reset! last-ms (:source-ms stamp)) m)})}))
+          a (make "target/engine-paced-a.avi" 20 0) b (make "target/engine-paced-b.avi" 30 1000)]
+      (try
+        (engine/start! (:ctx a) (:spec a))
+        (cv/sleep-ms 400)
+        (engine/start! (:ctx b) (:spec b))
+        (cv/sleep-ms 4500)
+        (let [behind (- @(:last a) @(:last b))]
+          (check (str "held one second behind, started 0.4 s apart: " behind) (< 700 behind 1300)))
+        (finally (doseq [{:keys [ctx]} [a b]] (engine/stop! ctx 3000) (engine/drop-current! ctx)))))
     ;; The round trip keeps the picture: a 4:2:0 frame back to BGR is close.
     (let [m (cv/blank 64 48 200 40 90) y (cv/to-i420 m) b (cv/from-i420 y)]
       (try
