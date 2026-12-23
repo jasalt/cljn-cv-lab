@@ -113,3 +113,10 @@ compiled model sits where the ANE compiler service cannot read it, Core ML
 silently falls back to a slower path (about 150 ms instead of 24 ms at 960;
 the library prints an `E5RT ... failed to compile ANE model` line). The library
 therefore compiles each package into the temporary directory at load.
+
+### YOLO11s license
+
+Ultralytics' YOLO models are AGPL-3.0, also after export to Core ML. This project
+doesn't ship them: you export the package yourself, and `bb release` bundles only
+YOLOv4-tiny. Before distributing an app with YOLO11s inside, check the AGPL-3.0
+terms or Ultralytics' commercial license.

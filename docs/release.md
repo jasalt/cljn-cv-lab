@@ -25,3 +25,10 @@ xcrun notarytool submit "$base.zip" --keychain-profile PROFILE --wait
 xcrun stapler staple "$app" && spctl --assess --type execute -vv "$app" &&
   ditto -c -k --keepParent "$app" "$base-notarized.zip"
 ```
+
+## Licenses
+
+The project is [MPL-2.0](../LICENSE): when you share the app, tell recipients
+where to get its source. The bundled libraries (Qt, OpenCV, FFmpeg and others)
+and YOLOv4-tiny have their own licenses, which haven't been audited yet, and
+`bb release` doesn't add their notices. Do both before publishing a build.

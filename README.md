@@ -111,3 +111,10 @@ These are small experiments, mostly on an M1 Pro, not general benchmarks.
 - [macOS release](docs/release.md): building a standalone app
 - [Upstream issue drafts](docs/upstream-issues/README.md): compiler and library
   problems found along the way
+
+## License
+
+[MPL-2.0](LICENSE). This covers the project's own code and docs, not the camera
+footage shown in screenshots and test images, which belongs to the broadcasters,
+or the detector models, which have their own licenses. YOLO11s is AGPL-3.0 and
+isn't included; see [the note on using it](docs/lab.md#yolo11s-license).
